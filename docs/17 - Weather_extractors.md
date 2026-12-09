@@ -128,7 +128,8 @@ naming what it does serve.
 | `ifs` history covers the last **15 complete local days** only | The API refuses older dates; use `era5` or `seamless` for older history |
 | A forecast starts **no earlier than today at the field's location** | Explains the refusal: ahead of UTC (Europe, Asia) "today" can already be tomorrow in UTC |
 | A forecast stops at the model's horizon (about 14 days for `ifs`, 5 for `icon_eu`) | Logs a warning when the data ends before the requested end date |
-| Days can be missing inside the range, answered as a normal 200 (in October 2026: no `era5` or `seamless` data from 2023-09-11 to 2023-12-07) | Logs a warning naming the missing days; the rows returned are kept as they are |
+| Days can be missing inside the range, answered as a normal 200 | Logs a warning naming the missing days; the rows returned are kept as they are |
+| Soil moisture is empty from **2023-09-11 to 2023-12-07** on `era5` and `seamless`, worldwide: the ERA5 source has none for that period, so it cannot be rebuilt. Every other variable has values | Returns those days as normal rows, with the `soil.moisture...` columns (`swvl1` ... `swvl4`) empty (NaN) |
 | Busy server (HTTP 503) | Retries after `Retry-After` |
 
 ### Output columns

@@ -73,7 +73,8 @@ class TestManifestOnExport:
         )
         manifests = glob.glob(str(tmp_path / "reg_test_manifest_*.json"))
         assert manifests, "expected a manifest sidecar next to the export"
-        m = json.load(open(manifests[0]))
+        with open(manifests[0], encoding="utf-8") as f:
+            m = json.load(f)
         assert m["metadata"]["join_key"] == "entity_id"
         assert m["metadata"]["region_dimension_file"] == "regions.parquet"
         assert m["entities"]["count"] == 2

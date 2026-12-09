@@ -43,7 +43,7 @@ agro_urls = {
     },
     "inseason_monitoring_url": {
         "preprod": "https://inseason-monitoring.aws-dev.geosys.com/v1",
-        "prod": "https://5gciu5p2msxwjrt54fks3kvvxu0oxdyr.lambda-url.us-east-1.on.aws/v1",
+        "prod": "https://inseason-monitoring.aws.geosys.com/v1",
     },
     "emergence_url": {
         "preprod": "https://emergence-detection.aws-dev.geosys.com",
@@ -83,23 +83,24 @@ agro_urls = {
     },
     "zarc_url": {
         "preprod": "https://zarc.aws-dev.geosys.com",
-        "prod": "https://zvjihjkwfwohudwcnbhjbpsudq0jhszp.lambda-url.us-east-1.on.aws",
-    },
-    "disease_url": {
-        "preprod": "https://k6j6vnyqscc3xjg3dwl6ltewua0zckzq.lambda-url.us-east-1.on.aws/v1",
-        "prod": "https://t7izeqf7q5t4xseagqap5ev7xm0xpmmh.lambda-url.us-east-1.on.aws/v1",
-    },
-    "digifarm_url": {
-        "preprod": "https://api.digifarm.io/development/delineated-fields/polygon",
-        "prod": "https://api.digifarm.io/development/delineated-fields/polygon",
+        "prod": "https://zarc.aws.geosys.com",
     },
     "environmental_compliance_url": {
         "preprod": "https://api-pp.geosys-na.net/reporting/environmentalcompliance/v1",
         "prod": "https://api.geosys-na.net/reporting/environmentalcompliance/v1",
     },
+    # Baresoil moved off its Lambda function URL (one URL for both envs, 401 since
+    # 2026-11) to per-env hosts; same API (v1.0.2, POST /launch) on both.
     "baresoil_processor_url": {
-        "preprod": "https://avuqeoz2lrpi2s5qovww5k4vca0itlyy.lambda-url.us-east-1.on.aws/v1",
-        "prod": "https://avuqeoz2lrpi2s5qovww5k4vca0itlyy.lambda-url.us-east-1.on.aws/v1",
+        "preprod": "https://baresoil.aws-dev.geosys.com/v1",
+        "prod": "https://baresoil.aws.geosys.com/v1",
+    },
+    # CropRisk processor (v1.2.x), used by DiseaseExtractor. Replaces the per-env Lambda
+    # function URLs (same API) since the 2026-12-07 deployment, which also made it accept
+    # the Auth0 token on prod.
+    "crop_risk_url": {
+        "preprod": "https://crop-risk.aws-dev.geosys.com/v1",
+        "prod": "https://crop-risk.aws.geosys.com/v1",
     },
     "medium_resolution_time_series_radar_urls": {
         "preprod": "https://api-pp.geosys-na.net/field-level-maps/v5/time-serie-radar",
@@ -109,11 +110,13 @@ agro_urls = {
         "preprod": "https://planted-area.aws-dev.geosys.com",
         "prod": "https://planted-area.aws.geosys.com",
     },
+    # Greenness moved off its Lambda function URL (one URL for both envs) to per-env
+    # hosts. The route and params differ by version: see processor_api_versions.
     "greenness_urls": {
-        "preprod": "https://zn6hzsqoyoe3qgaoau4ssgpq440vtmpa.lambda-url.us-east-1.on.aws",
-        "prod": "https://zn6hzsqoyoe3qgaoau4ssgpq440vtmpa.lambda-url.us-east-1.on.aws",
+        "preprod": "https://greenness-detection-processor.aws-dev.geosys.com",
+        "prod": "https://greenness-detection-processor.aws.geosys.com",
     },
-    # LRTS moved to EarthDaily Data Studio. Both hosts authenticate with the EDS
+    # LRTS moved to EarthDaily Data Store. Both hosts authenticate with the EDS
     # token exchange (core/identity_eds.py), NOT the Geosys bearer — the old
     # preprod host lrts-api.aws-dev.geosys.com answers
     # 401 "Invalid or missing API key" to a Geosys token and is superseded.
@@ -146,4 +149,39 @@ agro_urls = {
         "preprod": "https://api-pp.geosys-na.net/accounts/history/v1",
         "prod": "https://api.geosys-na.net/accounts/history/v1",
     },
+}
+
+# Which API generation each environment serves, for processors whose request format
+# changed between releases. "legacy" = the pre-v1 route and parameter names, "v1" =
+# the /v1/launch route with camelCase parameters. Promotion to prod = flip "prod" to
+# "v1" here (and release), nothing else.
+#
+#   harvest    legacy 1.1.0: POST /launch (from v1.2.1 answers 307 -> /v1/launch), crop SECOND CORN
+#              v1  v1.2.1:  POST /v1/launch, crop 2ND_CORN (SECOND CORN -> 422)
+#   greenness  legacy 0.1.0: POST /greenness-detection, snake_case params
+#              v1  v1.2.1:  POST /v1/launch, camelCase params (no compatibility route)
+#   zarc       legacy 1.1.0: POST /zarc, date_emergence / nb_days_sowing_emergence / soil_type
+#              v1  v1.2.0:  POST /v1/launch, emergenceDate / numberDaysBetweenSowingEmergence / soilType
+#
+# Verified live 2026-12-01 (src/scripts/processor_release_check/release_requests.py).
+# Prod promoted: verified live 2026-12-07 (release_requests.py --after-promotion, 18/18).
+processor_api_versions = {
+    "harvest": {"preprod": "v1", "prod": "v1"},
+    "greenness": {"preprod": "v1", "prod": "v1"},
+    "zarc": {"preprod": "v1", "prod": "v1"},
+}
+
+# Whether the Auth0 token (the EDS API-token exchange) is LINKED to a Geosys user on
+# each environment, i.e. carries the `geo6_sub` claim the Geosys gateway resolves.
+# Unlinked, the gateway answers 403 "Error in token handler API : 'geo6_sub'", so every
+# extractor that can also use the Geosys token stays on it there (see core/auth.py).
+# Extractors whose API only takes the Auth0 token (LRTS) ignore this flag.
+#
+#   prod     linked since 2026-11-24 (exchanged token carries geo6_sub; gateway 200)
+#   preprod  NOT linked: the BLEEDING-issued token has no geo6_sub (MDM preprod 403), 2026-12-02
+#
+# When preprod gets linked, flip it here, nothing else.
+auth0_linked_envs = {
+    "prod": True,
+    "preprod": False,
 }

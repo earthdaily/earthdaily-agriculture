@@ -24,7 +24,6 @@ from earthdaily.agriculture.core.api_utils import (
 from earthdaily.agriculture.core.base_extractor import BaseExtractor, cache_single_entity, requires_token
 from earthdaily.agriculture.core.choices import MergeMode
 from earthdaily.agriculture.core.geometry import validate_wkt
-from earthdaily.agriculture.core.identity import EDAuthenticator
 from earthdaily.agriculture.core.results import BulkResult
 
 # Allowed values: one list each, read by the validator (BaseExtractor._check_choice)
@@ -102,11 +101,6 @@ class DifferenceExtractor(BaseExtractor):
 
         self.logger.debug(f"Map products URL configured: {self.map_products_url}")
         self.logger.info(f"DifferenceExtractor ready for {self.env} environment")
-
-    def get_new_token(self):
-        """Implements token refresh logic for DifferenceExtractor."""
-        self.logger.debug("Getting new token for DifferenceExtractor")
-        return EDAuthenticator.get_new_token(env=self.env)
 
     def setup_difference_parameters(
         self,

@@ -34,27 +34,47 @@ from pathlib import Path
 from typing import Iterable, Sequence, Tuple
 
 
-def _find_project_root() -> Path:
-    """Walk up from this file to find the directory containing pyproject.toml.
+def _walk_up_for_pyproject(start: Path):
+    """The nearest directory at or above ``start`` holding a ``pyproject.toml``, else None."""
+    for parent in [start] + list(start.parents):
+        if (parent / "pyproject.toml").exists():
+            return parent
+    return None
 
-    Strategy 1: walk up from __file__ (works for editable installs / dev layout).
-    Strategy 2: walk up from cwd (works when package is installed via wheel and
-                the notebook has already chdir'd to the project root).
+
+def find_project_root(package_dir=None, cwd=None) -> Path:
+    """Resolve the project root: the folder holding ``inputs/``, ``results/`` and ``.env``.
+
+    1. Walk up from the package's own location to a ``pyproject.toml``. Kept **only
+       if the working directory is inside that folder**: a source checkout of this
+       repo, with the notebook opened from it (``notebooks/``, ``customers/``, ...).
+    2. Otherwise walk up from the working directory to a ``pyproject.toml``.
+    3. Otherwise the working directory itself.
+
+    Step 1's condition is what keeps a generated client project in its own folder.
+    Such a project has no ``pyproject.toml``; when its notebook runs on a kernel that
+    loads the package from a source checkout (an editable install, or a wheel-mode
+    project with the checkout on ``sys.path``), step 1 used to return the checkout,
+    and :func:`init` then chdir'd into it: the extraction read and wrote the package
+    repo's ``inputs/`` and ``results/`` with no error.
+
+    Args:
+        package_dir: Where to start step 1 (default: this module's folder). For tests.
+        cwd: The working directory to compare with (default: ``Path.cwd()``). For tests.
     """
-    # Strategy 1: walk up from this file's location
-    current = Path(__file__).resolve().parent
-    for parent in [current] + list(current.parents):
-        if (parent / "pyproject.toml").exists():
-            return parent
+    package_dir = Path(package_dir or Path(__file__).parent).resolve()
+    cwd = Path(cwd or Path.cwd()).resolve()
 
-    # Strategy 2: walk up from cwd (handles installed-package scenarios)
-    cwd = Path.cwd().resolve()
-    for parent in [cwd] + list(cwd.parents):
-        if (parent / "pyproject.toml").exists():
-            return parent
+    code_root = _walk_up_for_pyproject(package_dir)
+    if code_root is not None and (cwd == code_root or code_root in cwd.parents):
+        return code_root
 
-    # Fallback: use cwd
-    return cwd
+    return _walk_up_for_pyproject(cwd) or cwd
+
+
+def _find_project_root() -> Path:
+    """Backward-compatible alias of :func:`find_project_root`."""
+    return find_project_root()
 
 
 class RunBlocked(Exception):
@@ -163,33 +183,41 @@ def _install_blocked_renderer() -> bool:
     return True
 
 
-def init():
+def init(project_root=None):
     """
     Set up the notebook environment:
-    1. Add src/ to sys.path so ``from earthdaily.agriculture import ...`` works.
-    2. Change working directory to project root (where inputs/, results/ etc. live).
-    3. Load .env from src/ if present.
-    4. Render RunBlocked without a traceback (see :func:`preflight`).
-    """
-    project_root = _find_project_root()
-    src_dir = str(project_root / "src")
+    1. Resolve the project root: ``project_root`` when given, else :func:`find_project_root`.
+    2. Add ``<root>/src`` to sys.path, when it exists, so ``from earthdaily.agriculture import ...``
+       works from a source checkout.
+    3. Change working directory to the project root (where inputs/, results/ etc. live).
+    4. Load the first of ``<root>/.env`` (generated projects) and ``<root>/src/.env`` (this repo).
+    5. Render RunBlocked without a traceback (see :func:`preflight`).
 
-    # Ensure src/ is on the import path
-    if src_dir not in sys.path:
-        sys.path.insert(0, src_dir)
+    Args:
+        project_root: The project folder. Generated projects pass the notebook's own
+            folder (``PROJECT_ROOT = str(Path().resolve())``), so no kernel can move
+            the run into another checkout.
+    """
+    project_root = Path(project_root).resolve() if project_root else find_project_root()
+    src_dir = project_root / "src"
+
+    # Ensure src/ is on the import path (a source checkout only)
+    if src_dir.is_dir() and str(src_dir) not in sys.path:
+        sys.path.insert(0, str(src_dir))
 
     # Working directory = project root (workspace folders live here)
     os.chdir(str(project_root))
 
-    # Load .env from src/ (where credentials live)
-    env_file = project_root / "src" / ".env"
-    if env_file.exists():
-        try:
-            from dotenv import load_dotenv
+    # Load .env: project root first (generated projects), then src/ (this repo)
+    for env_file in (project_root / ".env", src_dir / ".env"):
+        if env_file.is_file():
+            try:
+                from dotenv import load_dotenv
 
-            load_dotenv(env_file)
-        except ImportError:
-            pass
+                load_dotenv(env_file)
+            except ImportError:
+                pass
+            break
 
     _install_blocked_renderer()
 

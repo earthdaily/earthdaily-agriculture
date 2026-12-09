@@ -31,7 +31,6 @@ except ImportError:
 from earthdaily.agriculture.config.urls import agro_urls
 from earthdaily.agriculture.core.api_utils import retry_with_backoff_no_retry_on_400
 from earthdaily.agriculture.core.base_extractor import BaseExtractor, requires_token
-from earthdaily.agriculture.core.identity import EDAuthenticator
 from earthdaily.agriculture.services.user_management import UserManager
 
 
@@ -147,7 +146,7 @@ def get_seasonfield_list(
         page = _with_5xx_retry(_get_json, f"{url}{params}&$sort=id&$limit={page_size}&$offset={offset}", headers)
         if page and offset and page[0].get("id") == previous_first_id:
             # The API ignored $offset: same page again, stop instead of looping forever
-            raise RuntimeError(f"seasonfields pagination not honoured at $offset={offset}")
+            raise RuntimeError(f"seasonfields pagination not honored at $offset={offset}")
         rows.extend(page)
         if len(page) < page_size:
             break
@@ -321,11 +320,6 @@ class EntityManager(BaseExtractor):
         self.logger.info(f"🏗️ EntityManager initialized for env: {self.env}")
         if self.user_manager:
             self.logger.debug("UserManager attached for Grower resolution")
-
-    def get_new_token(self):
-        """Refresh token using EDAuthenticator."""
-        self.logger.debug("Refreshing token for EntityManager")
-        return EDAuthenticator.get_new_token(env=self.env)
 
     def _get_headers(self) -> Dict[str, str]:
         """Get standard API headers with Bearer token."""
@@ -1447,7 +1441,7 @@ class EntityManager(BaseExtractor):
                 if repaired:
                     print(f"   ⚠️  {repaired} geometr(ies) repaired or reprojected — see Geometry_notes")
             if crop_fallbacks:
-                print(f"   ⚠️  crop code(s) not in the catalogue, set to {default_crop}: {sorted(set(crop_fallbacks))}")
+                print(f"   ⚠️  crop code(s) not in the catalog, set to {default_crop}: {sorted(set(crop_fallbacks))}")
             if len(rejected):
                 print(f"   ❌ {len(rejected)} row(s) rejected:")
                 for reason, count in rejected["Reason"].value_counts().items():

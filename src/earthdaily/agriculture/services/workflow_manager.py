@@ -22,6 +22,7 @@ import pandas as pd
 import yaml
 from loguru import logger
 
+from earthdaily.agriculture.core import auth
 from earthdaily.agriculture.core._fs import OUTPUT_PREFIX_ENV, STORAGE_MODES, apply_output_prefix, is_remote_path
 from earthdaily.agriculture.core.api_utils import warn_specific_dates_deprecated
 from earthdaily.agriculture.core.functions_enhanced import setup_environment
@@ -146,6 +147,7 @@ class WorkflowManager:
         cache_dir: str | None = None,
         storage: Literal["auto", "local", "s3"] = "auto",
         eds_env: str | None = None,
+        auth_provider: str | None = None,
     ):
         """
         Initialize workflow manager with configuration.
@@ -176,7 +178,7 @@ class WorkflowManager:
                 disable caching with a one-time warning — atomic-rename has no
                 object-store equivalent.
             eds_env: Override the environment for the **EarthDaily Data
-                Studio** provider, which LRTS uses. Defaults to ``env``, and
+                Store** provider, which LRTS uses. Defaults to ``env``, and
                 that default is the intended behavior:
 
                     ``prod``    -> EDS prod     (api.earthdaily.com)
@@ -208,6 +210,13 @@ class WorkflowManager:
 
                 Explicit ``output_result_dir`` / ``partial_result_dir`` /
                 ``cache_dir`` kwargs still win over this flag.
+            auth_provider: Run-wide identity provider, ``"auth0"`` (default) or
+                ``"geosys"``. Precedence: this argument > workflow.yml
+                ``settings.auth_provider`` > ``EDAGRO_AUTH_PROVIDER`` > ``auth0``.
+                With ``auth0``, each extractor whose API accepts the Auth0 token
+                uses it (an EDS API token is needed, ``EDS_API_TOKEN``); the others
+                stay on the Geosys token. ``geosys`` forces every extractor onto the
+                Geosys token. See :mod:`earthdaily.agriculture.core.auth`.
         """
         # Initialize base configuration first to get project_root. setup_environment
         # already routes paths under EDAGRO_OUTPUT_PREFIX for `storage`; the explicit
@@ -270,8 +279,22 @@ class WorkflowManager:
         # EDS (LRTS) may run against a different environment — see `eds_env`.
         self.eds_env = eds_env or self.env
 
-        logger.info("🔐 Initializing EDAuthenticator...")
-        self.authenticator = EDAuthenticator(env=self.env)
+        # Run-wide identity provider. Stored in config too: workflow steps build their
+        # extractors without workflow_ref, so config is how the choice reaches them.
+        self._auth_provider_explicit = auth_provider is not None
+        self.auth_provider = auth.resolve_global_provider(auth_provider)
+        self.config["auth_provider"] = self.auth_provider
+        logger.info(f"🔑 Identity provider: {self.auth_provider} (Geosys token for APIs that do not accept Auth0)")
+
+        # Geosys login: eager when its credentials are set (unchanged behavior), skipped
+        # otherwise so an Auth0-only setup needs no {ENV}_API_* credentials. The first
+        # use of the Geosys token then fails with a message naming them.
+        if auth.has_credentials(auth.GEOSYS, self.env):
+            logger.info("🔐 Initializing EDAuthenticator...")
+            self.authenticator = EDAuthenticator(env=self.env)
+        else:
+            logger.info("🔐 No Geosys credentials: Geosys login skipped (Auth0 only)")
+            self.authenticator = EDAuthenticator(env=self.env, login=False)
 
         # Keep backward compatibility with existing code
         self.bearer_token = self.authenticator.bearer_token
@@ -324,24 +347,27 @@ class WorkflowManager:
         return self.bearer_token, self.token_expiration
 
     def refresh_token_if_needed(self):
-        """Refresh token if expired or close to expiration."""
+        """Refresh the Geosys token if expired or close to expiration."""
         logger.debug("Checking token validity...")
+        if not self.bearer_token and not auth.has_credentials(auth.GEOSYS, self.env):
+            prefix = self.env.upper().replace("-", "")
+            raise ValueError(
+                f"❌ This step needs the Geosys token, but no Geosys credentials are set for env={self.env!r}: "
+                f"add {prefix}_API_USERNAME / {prefix}_API_PASSWORD (and the client id / secret) to src/.env. "
+                "Extractors whose API does not accept the Auth0 token yet (the processors, "
+                "LocationBasedBorder) always use the Geosys token."
+            )
         self.bearer_token, self.token_expiration = EDAuthenticator.check_token(
             expiration_date=self.token_expiration, bearer_token=self.bearer_token, env=self.env
         )
         return self.bearer_token, self.token_expiration
 
-    # ── Second identity provider (EarthDaily Data Studio) ───────────────────
+    # ── Auth0 token (EDS API-token exchange) ────────────────────────────────
     #
-    # Geosys auth is eager above, because every extractor needs it. EDS is
-    # LAZY: only the LRTS extractor uses it today, so a workflow that never
-    # touches LRTS should not pay for an exchange — nor fail at startup because
-    # an EDS_API_TOKEN it does not need is missing.
-
-    #: Identity provider this manager's `bearer_token` belongs to. Extractors
-    #: compare against their own `AUTH_PROVIDER` before syncing a token from
-    #: here — see BaseExtractor.ensure_token_valid.
-    AUTH_PROVIDER = "geosys"
+    # `bearer_token` above is always the Geosys token (backward compatibility).
+    # The Auth0 token is held here, LAZILY: exchanged on first use and shared by
+    # every extractor of the run, so a workflow that never needs it pays nothing
+    # and does not fail at startup for a missing EDS_API_TOKEN.
 
     @property
     def eds_token(self):
@@ -384,19 +410,40 @@ class WorkflowManager:
         return self._eds_token
 
     def get_token(self, provider: str = "geosys"):
-        """Return ``(token, expires_at)`` for an identity provider.
+        """Return a valid ``(token, expires_at)`` for an identity provider.
 
         The single entry point extractors use, so adding a provider does not
         mean touching every call site.
 
         Args:
-            provider: ``"geosys"`` (default) or ``"eds"``.
+            provider: ``"geosys"`` (default), ``"auth0"``, or its alias ``"eds"``.
         """
-        if provider == "geosys":
+        provider = auth.normalize_provider(provider)
+        if provider == auth.GEOSYS:
             return self.refresh_token_if_needed()
-        if provider == "eds":
+        return self.eds_token
+
+    def _token_for_extractor(self, cls) -> tuple:
+        """``(token, expires_at)`` to construct ``cls`` with: the one of the provider it will use.
+
+        Workflow steps build extractors without ``workflow_ref``, so the token passed
+        to the constructor is the one they start with. The resolution mirrors
+        ``BaseExtractor._init_auth``.
+        """
+        env = getattr(self, "env", None)
+        if env is None:  # a manager built without __init__ (tests): the old behavior
+            return getattr(self, "bearer_token", None), getattr(self, "token_expiration", None)
+        provider, _ = auth.resolve_provider(
+            global_provider=getattr(self, "auth_provider", None)
+            or auth.resolve_global_provider(None, getattr(self, "config", None)),
+            env=env,
+            auth0_supported=getattr(cls, "AUTH0_SUPPORTED", True),
+            geosys_supported=getattr(cls, "GEOSYS_SUPPORTED", True),
+            auth0_env=getattr(self, "eds_env", None) or env,
+        )
+        if provider == auth.AUTH0:
             return self.eds_token
-        raise ValueError(f"❌ Unknown identity provider '{provider}' — expected 'geosys' or 'eds'")
+        return self.bearer_token, self.token_expiration
 
     def initialize_eds(self):
         """Exchange the EDS token now rather than on first use.
@@ -512,6 +559,15 @@ class WorkflowManager:
         # Keys nothing reads (a typo like `export_fromat:` used to be silently ignored).
         # A warning for now; an error in 3.0.
         self.workflow_unknown_keys = self._warn_unknown_workflow_keys(self.workflow_cfg)
+
+        # settings.auth_provider: run-wide identity provider, below an explicit
+        # WorkflowManager(auth_provider=) and above EDAGRO_AUTH_PROVIDER.
+        settings = self.workflow_cfg.get("settings") or {}
+        yaml_provider = settings.get("auth_provider")
+        if yaml_provider and not getattr(self, "_auth_provider_explicit", False):
+            self.auth_provider = auth.normalize_provider(yaml_provider)
+            self.config["auth_provider"] = self.auth_provider
+            logger.info(f"🔑 Identity provider from workflow settings: {self.auth_provider}")
 
         # Build lookup: step_name -> step_config
         self.step_map = {}
@@ -1866,9 +1922,10 @@ class WorkflowManager:
         # 4. Instantiate extractor
         mod = importlib.import_module(step_cfg["module"])
         cls = getattr(mod, step_cfg["extractor"])
+        token, token_expiration = self._token_for_extractor(cls)
         extractor = cls(
-            self.bearer_token,
-            self.token_expiration,
+            token,
+            token_expiration,
             config=self.config,
         )
 

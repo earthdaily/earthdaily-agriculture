@@ -24,7 +24,6 @@ from earthdaily.agriculture.core.api_utils import (
 from earthdaily.agriculture.core.base_extractor import BaseExtractor, cache_single_entity, requires_token
 from earthdaily.agriculture.core.choices import DataSource, DetailLevel, MergeMode
 from earthdaily.agriculture.core.geometry import validate_wkt
-from earthdaily.agriculture.core.identity import EDAuthenticator
 from earthdaily.agriculture.core.results import BulkResult
 
 available_crops = {"CORN", "SECOND CORN", "SOYBEANS", "SUGARCANE", "COTTON", "OTHERS"}
@@ -117,7 +116,7 @@ class HistoricalScoreExtractor(BaseExtractor):
 
     Documentation: https://docs.earthdaily.com/agro/library/Historical_Potential_Score/?utm_source=github&utm_medium=repo&utm_campaign=earthdaily-agriculture&utm_content=docstring
     Notebook: https://github.com/earthdaily/Examples-and-showcases/blob/main/agriculture/EDAgriculture_historical_score.ipynb
-    OpenAPI: https://historical-potential-risk-score.aws.geosys.com/openapi.json
+    OpenAPI: https://historical-potential-risk-score.aws.geosys.com/v1/openapi.json
     Operation: POST /launch
 
     Args (setup_historical_score_parameters):
@@ -139,6 +138,11 @@ class HistoricalScoreExtractor(BaseExtractor):
         average_potential_score, olympic_mean_potential_score, standard_deviation, risk_score
     """
 
+    #: Accepts the Auth0 token on prod since the 2026-12-07 deployment (ITPROD-3773; an
+    #: EarthDaily API token of an account linked to Geosys passes auth). Preprod stays on
+    #: Geosys until its Auth0 token is linked (config.urls.auth0_linked_envs).
+    AUTH0_SUPPORTED = True
+
     def __init__(self, bearer_token, token_expiration, config, workflow_ref=None):
         #  Initialize BaseExtractor first (sets env, paths, logger, credentials, etc.)
         super().__init__(bearer_token, token_expiration, config, workflow_ref)
@@ -154,21 +158,6 @@ class HistoricalScoreExtractor(BaseExtractor):
             self.logger.info(f"📁 Output path set to: {self.output_path}")
         if self.partial_path:
             self.logger.info(f"📦 Partial results path: {self.partial_path}")
-
-    def get_new_token(self):
-        """
-        Implements token refresh logic for historical_scoreExtractor.
-        Called automatically by BaseExtractor.ensure_token_valid() if token is expired.
-        """
-        self.logger.info("🔑 Refreshing API token for HistoricalScoreExtractor...")
-        try:
-            new_token, exp_time = EDAuthenticator.get_new_token(env=self.env)
-            self.logger.info("✅ Token refreshed successfully")
-            self.logger.debug(f"New token expires at: {datetime.fromtimestamp(exp_time)}")
-            return new_token, exp_time
-        except Exception as e:
-            self.logger.error(f"Failed to refresh token: {str(e)}")
-            raise
 
     def setup_historical_score_parameters(
         self,
@@ -532,15 +521,24 @@ class HistoricalScoreExtractor(BaseExtractor):
             self.logger.error(f"Entity {entity_id}: Validation failed - {str(e)}")
             return {"data": None, "error": {"message": str(e), "entity_id": entity_id}}
 
+        entity_data = {
+            self.get_mapped_column("id"): entity_id,
+            self.get_mapped_column("crop"): crop,
+            self.get_mapped_column("geometry"): geometry,
+        }
+
+        # Per-entity historical_seasons wins; fall back to the setup-level value.
+        historical_seasons = None
+        if self.has_entity_field(row, "historical_seasons"):
+            historical_seasons = self.get_entity_value(row, "historical_seasons")
+        if historical_seasons is None or (isinstance(historical_seasons, float) and pd.isna(historical_seasons)):
+            historical_seasons = params.get("historical_seasons")
+        if historical_seasons is not None:
+            entity_data[self.get_mapped_column("historical_seasons")] = historical_seasons
+
         # Step 2: define API call wrapper
         def _call_api():
-            return self.get_historical_score_api(
-                {
-                    self.get_mapped_column("id"): entity_id,
-                    self.get_mapped_column("crop"): crop,
-                    self.get_mapped_column("geometry"): geometry,
-                }
-            )
+            return self.get_historical_score_api(entity_data)
 
         try:
             self.logger.debug(f"Entity {entity_id}: Calling API with retry logic...")
@@ -849,7 +847,7 @@ class InseasonScoreExtractor(BaseExtractor):
 
     Documentation: https://docs.earthdaily.com/agro/library/In-season_Potential_Score/?utm_source=github&utm_medium=repo&utm_campaign=earthdaily-agriculture&utm_content=docstring
     Notebook: https://github.com/earthdaily/Examples-and-showcases/blob/main/agriculture/EDAgriculture_inseason_score.ipynb
-    OpenAPI: https://inseason-potential-score.aws.geosys.com/openapi.json
+    OpenAPI: https://inseason-potential-score.aws.geosys.com/v1/openapi.json
     Operation: POST /launch
 
     Args (setup_inseason_score_parameters):
@@ -871,6 +869,11 @@ class InseasonScoreExtractor(BaseExtractor):
         entity_id, inseason_potential_score, historical_potential_score, relative_potential_score
     """
 
+    #: Accepts the Auth0 token on prod since the 2026-12-07 deployment (ITPROD-3773; an
+    #: EarthDaily API token of an account linked to Geosys passes auth). Preprod stays on
+    #: Geosys until its Auth0 token is linked (config.urls.auth0_linked_envs).
+    AUTH0_SUPPORTED = True
+
     def __init__(self, bearer_token, token_expiration, config, workflow_ref=None):
         #  Initialize BaseExtractor first (sets env, paths, logger, credentials, etc.)
         super().__init__(bearer_token, token_expiration, config, workflow_ref)
@@ -886,21 +889,6 @@ class InseasonScoreExtractor(BaseExtractor):
             self.logger.info(f"📁 Output path set to: {self.output_path}")
         if self.partial_path:
             self.logger.info(f"📦 Partial results path: {self.partial_path}")
-
-    def get_new_token(self):
-        """
-        Implements token refresh logic for InseasonScoreExtractor.
-        Called automatically by BaseExtractor.ensure_token_valid() if token is expired.
-        """
-        self.logger.info("🔑 Refreshing API token for InseasonScoreExtractor...")
-        try:
-            new_token, exp_time = EDAuthenticator.get_new_token(env=self.env)
-            self.logger.info("✅ Token refreshed successfully")
-            self.logger.debug(f"New token expires at: {datetime.fromtimestamp(exp_time)}")
-            return new_token, exp_time
-        except Exception as e:
-            self.logger.error(f"Failed to refresh token: {str(e)}")
-            raise
 
     def setup_inseason_score_parameters(
         self,

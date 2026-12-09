@@ -24,7 +24,6 @@ from earthdaily.agriculture.core.api_utils import (
 from earthdaily.agriculture.core.base_extractor import DEFAULT_SPATIAL_PRECISION, BaseExtractor, requires_token
 from earthdaily.agriculture.core.choices import MergeMode
 from earthdaily.agriculture.core.geometry import get_centroid_wkt, validate_wkt
-from earthdaily.agriculture.core.identity import EDAuthenticator
 from earthdaily.agriculture.core.results import SpatialBulkResult
 
 # --- Valid values ---
@@ -94,11 +93,6 @@ class GDDOffsetExtractor(BaseExtractor):
             self.logger.info(f"📁 Output path set to: {self.output_path}")
         if self.partial_path:
             self.logger.info(f"📦 Partial results path: {self.partial_path}")
-
-    def get_new_token(self):
-        """Refresh the authentication token."""
-        self.logger.debug("Refreshing authentication token...")
-        return EDAuthenticator.get_new_token(env=self.env)
 
     # ----------------------------- Setup -----------------------------
 

@@ -104,7 +104,7 @@ class TestWorkflowStep:
 
         assert result["failed_ids"] == []
         q = _query(post)
-        assert q["date_emergence"] == "2025-11-01"
+        assert q["emergenceDate"] == "2025-11-01"
         assert q["crop"] == "CORN"
 
 
@@ -133,7 +133,7 @@ class TestDefaults:
             result = extractor.process_zarc_bulk_extraction_parallel(df, max_workers=1, skip_export=True)
 
         assert result["failed_ids"] == []
-        sent = sorted(_query(post, i)["date_emergence"] for i in range(2))
+        sent = sorted(_query(post, i)["emergenceDate"] for i in range(2))
         assert sent == ["2025-10-15", "2025-12-01"]  # the row's own date wins
 
     def test_invalid_setup_emergence_date_is_rejected(self, extractor):
@@ -192,7 +192,7 @@ run:
             result = manager._execute_single_step(step, entities)
 
         assert result["failed_ids"] == []
-        assert _query(post)["date_emergence"] == "2025-11-01"  # run-level wins over setup
+        assert _query(post)["emergenceDate"] == "2025-11-01"  # run-level wins over setup
 
     def test_a_date_object_in_setup_is_stored_as_a_string(self, extractor):
         from datetime import date
@@ -209,4 +209,4 @@ def test_blank_nb_days_cell_falls_back_to_the_run_override(extractor):
         extractor.process_zarc_bulk_extraction_parallel(
             df, max_workers=1, skip_export=True, params={"nb_days_sowing_emergence": 30}
         )
-    assert _query(post)["nb_days_sowing_emergence"] == "30"
+    assert _query(post)["numberDaysBetweenSowingEmergence"] == "30"

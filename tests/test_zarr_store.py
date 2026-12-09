@@ -192,3 +192,56 @@ class TestOpenValidate:
         store.append(good, dim="time", validate=lambda ds: "NDVI" in ds.data_vars)
         out = store.open()
         assert "NDVI" in out.data_vars and out.sizes["time"] == 1
+
+
+class TestOpenErrorsSurface:
+    """open() reports ABSENT only for a genuinely missing store/group; anything else raises."""
+
+    def test_missing_group_in_existing_store_is_absent(self, tmp_path):
+        store = ZarrStore(str(tmp_path / "cube.zarr"))
+        store.write(_ds(), group="a")
+        assert store.open(group="b") is None
+
+    def test_transient_open_error_propagates(self, tmp_path, monkeypatch):
+        store = ZarrStore(str(tmp_path / "cube.zarr"))
+        store.write(_ds())
+
+        def boom(*args, **kwargs):
+            raise OSError("transient read failure")
+
+        monkeypatch.setattr(xr, "open_zarr", boom)
+        with pytest.raises(OSError, match="transient"):
+            store.open()
+
+    def test_append_does_not_overwrite_history_on_transient_error(self, tmp_path, monkeypatch):
+        """Regression: a swallowed open() error made append() rewrite the group with only the new slab."""
+        store = ZarrStore(str(tmp_path / "cube.zarr"))
+        store.write(_ds(n_date=10, start="2025-01-01"), group="g")
+
+        real_open = xr.open_zarr
+
+        def flaky(*args, **kwargs):
+            raise OSError("transient read failure")
+
+        monkeypatch.setattr(xr, "open_zarr", flaky)
+        with pytest.raises(OSError):
+            store.append(_ds(n_date=10, start="2025-01-11"), dim="date", group="g")
+        monkeypatch.setattr(xr, "open_zarr", real_open)
+        assert store.open(group="g").sizes["date"] == 10  # history intact
+
+
+class TestRemoteBackendExtra:
+    def test_missing_s3fs_names_the_extra(self, monkeypatch):
+        import sys
+
+        monkeypatch.setitem(sys.modules, "s3fs", None)  # makes `import s3fs` fail
+        with pytest.raises(ImportError, match=r"earthdaily-agriculture\[cube,s3\]"):
+            ZarrStore("s3://bucket/prefix/cube.zarr").open()
+
+    def test_local_store_needs_no_fsspec_backend(self, tmp_path, monkeypatch):
+        import sys
+
+        monkeypatch.setitem(sys.modules, "s3fs", None)
+        store = ZarrStore(str(tmp_path / "cube.zarr"))
+        store.write(_ds())
+        assert store.open() is not None

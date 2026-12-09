@@ -25,7 +25,6 @@ from earthdaily.agriculture.core.api_utils import validate_historical_years as v
 from earthdaily.agriculture.core.base_extractor import BaseExtractor, cache_single_entity, requires_token
 from earthdaily.agriculture.core.choices import MergeMode, check_choice, register_case_insensitive
 from earthdaily.agriculture.core.geometry import validate_wkt
-from earthdaily.agriculture.core.identity import EDAuthenticator
 from earthdaily.agriculture.core.results import BulkResult
 
 # Allowed values, read by the validator below and by generate_ai_context: one list each.
@@ -128,13 +127,6 @@ class CoverageExtractor(BaseExtractor):
 
         # Specific API endpoint for coverage
         self.map_products_url = agro_urls["map_products_url"][self.env]
-
-    def get_new_token(self):
-        """
-        Implements token refresh logic for CoverageExtractor.
-        Called automatically by BaseExtractor.ensure_token_valid() if token is expired.
-        """
-        return EDAuthenticator.get_new_token(env=self.env)
 
     def setup_coverage_parameters(
         self,

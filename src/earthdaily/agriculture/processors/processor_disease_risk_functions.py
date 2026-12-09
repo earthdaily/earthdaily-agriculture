@@ -24,7 +24,6 @@ from earthdaily.agriculture.core.api_utils import (
 from earthdaily.agriculture.core.base_extractor import BaseExtractor, cache_single_entity, requires_token
 from earthdaily.agriculture.core.choices import MergeMode
 from earthdaily.agriculture.core.geometry import validate_wkt
-from earthdaily.agriculture.core.identity import EDAuthenticator
 from earthdaily.agriculture.core.results import BulkResult
 
 
@@ -51,13 +50,14 @@ class DiseaseExtractor(BaseExtractor):
 
     Documentation: https://docs.earthdaily.com/agro/library/Api_reference/?utm_source=github&utm_medium=repo&utm_campaign=earthdaily-agriculture&utm_content=docstring
     Notebook: https://github.com/earthdaily/Examples-and-showcases/blob/main/agriculture/EDAgriculture_disease.ipynb
-    OpenAPI: https://t7izeqf7q5t4xseagqap5ev7xm0xpmmh.lambda-url.us-east-1.on.aws/v1/openapi.json
+    OpenAPI: https://crop-risk.aws.geosys.com/v1/openapi.json
     Operation: POST /launch
 
     Args (setup_disease_parameters):
         start_date (str): Start date in YYYY-MM-DD format. Default: None
         end_date (str): End date in YYYY-MM-DD format. Default: None
         kpi_filter (dict): KPI aggregation rules applied to the daily disease series. Default: None
+        publish_af (bool): Whether to publish to AF (sends the entity id, which must be a platform SeasonField id). Default: False
         use_cache (bool): Reuse cached API responses and cache new results to avoid re-fetching. None uses the extractor's instance default. Default: None
 
     Entity fields (via column_mapping):
@@ -67,27 +67,24 @@ class DiseaseExtractor(BaseExtractor):
         entity_id, date, + dynamic disease parameter columns (flattened from API response)
     """
 
+    #: Accepts the Auth0 token on prod since the 2026-12-07 deployment (ITPROD-3773; an
+    #: EarthDaily API token of an account linked to Geosys passes auth). Preprod stays on
+    #: Geosys until its Auth0 token is linked (config.urls.auth0_linked_envs).
+    AUTH0_SUPPORTED = True
+
     def __init__(self, bearer_token, token_expiration, config, workflow_ref=None):
         super().__init__(bearer_token, token_expiration, config, workflow_ref)
 
         self.disease_params = None
 
-        # Specific API endpoint for disease
-        self.disease_url = agro_urls["disease_url"][self.env]
+        # The CropRisk processor (it replaced the per-env Lambda function URLs, same API).
+        self.disease_url = agro_urls["crop_risk_url"][self.env]
 
         self.logger.info(f"🦠 DiseaseExtractor initialized for env: {self.env}")
         if self.output_path:
             self.logger.info(f"📁 Output path set to: {self.output_path}")
         if self.partial_path:
             self.logger.info(f"📦 Partial results path: {self.partial_path}")
-
-    def get_new_token(self):
-        """
-        Implements token refresh logic for DiseaseExtractor.
-        Called automatically by BaseExtractor.ensure_token_valid() if token is expired.
-        """
-        self.logger.debug("Refreshing authentication token...")
-        return EDAuthenticator.get_new_token(env=self.env)
 
     @requires_token
     def setup_disease_parameters(
@@ -96,6 +93,7 @@ class DiseaseExtractor(BaseExtractor):
         end_date=None,
         partial_frequency=50,
         kpi_filter=None,
+        publish_af=False,
         column_mapping=None,
         output_mapping=None,
         exclude_columns=None,
@@ -111,6 +109,9 @@ class DiseaseExtractor(BaseExtractor):
             partial_frequency (int): How often to save partial results
             kpi_filter (dict, optional): KPI aggregation config. See api_utils.validate_kpi_filter
                 for the supported aggregations and their threshold/window contracts.
+            publish_af (bool): Whether to publish to AF (includes id in payload if True). The id
+                must then be a platform SeasonField id: CropRisk answers 400 "SeasonField ... does
+                not exist" for any other. Default: False
             column_mapping (dict, optional): Override input column mapping for this extractor.
                 Example: {"id": "entity_id", "geometry": "wkt", "crop": "crop_type"}
         """
@@ -119,6 +120,12 @@ class DiseaseExtractor(BaseExtractor):
         # Validate KPI filter (centralized rules — see api_utils.validate_kpi_filter)
         validate_kpi_filter(kpi_filter, logger=self.logger)
 
+        # publish_af validation (must be a bool, not a truthy int — mirrors the family).
+        if not isinstance(publish_af, bool):
+            error_msg = f"Invalid publish_af={publish_af}. Must be True or False."
+            self.logger.error(error_msg)
+            raise ValueError(error_msg)
+
         self.apply_cache_setting(use_cache)
 
         self.disease_params = {
@@ -126,6 +133,7 @@ class DiseaseExtractor(BaseExtractor):
             "end_date": end_date,
             "partial_frequency": partial_frequency,
             "kpi_filter": kpi_filter,
+            "publish_af": publish_af,
         }
 
         id_col = self.get_mapped_column("id")
@@ -199,8 +207,14 @@ class DiseaseExtractor(BaseExtractor):
         self.logger.debug(f"Entity {entity_id}: Calling disease API...")
         self.logger.debug(f"Entity {entity_id}: API URL: {full_url}")
 
-        # Step 4: Build request body
-        request_body = {"id": entity_id, "geometry": geometry}
+        # Step 4: Build request body. The body's "id" is a platform SeasonField id: CropRisk
+        # publishes to it and answers 400 "SeasonField '<id>' does not exist" for any other
+        # (prod, 2026-12-07). So it is sent only when publishing; results keep our entity id
+        # either way (format_disease_json takes it from the row, not the response).
+        request_body = {"geometry": geometry}
+        if self.disease_params.get("publish_af", False):
+            request_body["id"] = entity_id
+            self.logger.debug(f"Entity {entity_id}: Including entity ID in payload (publish_af=True)")
 
         # Step 5: Headers
         headers = {

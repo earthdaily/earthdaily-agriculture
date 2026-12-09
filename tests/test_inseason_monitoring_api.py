@@ -104,6 +104,47 @@ class TestGetInseasonMonitoringApi:
         side_effect=lambda x: x,
     )
     @patch("earthdaily.agriculture.processors.processor_inseason_monitoring_functions.requests.post")
+    def test_mr_payload_omits_id(self, mock_post, mock_wkt, configured_ism_extractor, sample_ism_entity):
+        """With dataSource=MR the field id must not be sent: the processor 500s on an unknown id."""
+        configured_ism_extractor.inseason_monitoring_params["data_source"] = "MR"
+        mock_response = MagicMock()
+        mock_response.json.return_value = {"id": "", "data": []}
+        mock_response.raise_for_status.return_value = None
+        mock_post.return_value = mock_response
+
+        with patch.object(configured_ism_extractor, "ensure_token_valid"):
+            configured_ism_extractor.get_inseason_monitoring_api(sample_ism_entity)
+
+        assert "dataSource=MR" in mock_post.call_args.args[0]
+        assert mock_post.call_args.kwargs["json"] == {"geometry": ISM_WKT}
+
+    @patch(
+        "earthdaily.agriculture.processors.processor_inseason_monitoring_functions.validate_wkt",
+        side_effect=lambda x: x,
+    )
+    @patch("earthdaily.agriculture.processors.processor_inseason_monitoring_functions.requests.post")
+    def test_mr_result_keeps_our_entity_id(self, mock_post, mock_wkt, configured_ism_extractor):
+        """The MR response comes back with id="": the output must still carry our entity id."""
+        configured_ism_extractor.inseason_monitoring_params["data_source"] = "MR"
+        mock_response = MagicMock()
+        mock_response.json.return_value = {"id": "", "data": [{"Season": "2025", "Date": "2025-06-01"}]}
+        mock_response.raise_for_status.return_value = None
+        mock_response.status_code = 200
+        mock_post.return_value = mock_response
+
+        with patch.object(configured_ism_extractor, "ensure_token_valid"):
+            out = configured_ism_extractor.process_single_entity_inseason_monitoring(
+                {"id": "field_42", "geometry": ISM_WKT, "crop": "CORN"}
+            )
+
+        assert out["error"] is None
+        assert set(out["data"]["entity_id"]) == {"field_42"}
+
+    @patch(
+        "earthdaily.agriculture.processors.processor_inseason_monitoring_functions.validate_wkt",
+        side_effect=lambda x: x,
+    )
+    @patch("earthdaily.agriculture.processors.processor_inseason_monitoring_functions.requests.post")
     def test_authorization_header_uses_bearer_token(
         self, mock_post, mock_wkt, configured_ism_extractor, sample_ism_entity
     ):

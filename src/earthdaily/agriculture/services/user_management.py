@@ -32,7 +32,6 @@ from earthdaily.agriculture.core.api_utils import (
 )
 from earthdaily.agriculture.core.base_extractor import BaseExtractor, requires_token
 from earthdaily.agriculture.core.choices import MergeMode
-from earthdaily.agriculture.core.identity import EDAuthenticator
 from earthdaily.agriculture.core.results import BulkResult
 
 
@@ -89,11 +88,6 @@ class UserManager(BaseExtractor):
         self.user_params = None
         self.logger.info(f"👤 UserManager initialized for env: {self.env}")
         self.logger.debug(f"Base URL: {self.base_url}")
-
-    def get_new_token(self):
-        """Refresh token using EDAuthenticator."""
-        self.logger.debug("Refreshing token for UserManager")
-        return EDAuthenticator.get_new_token(env=self.env)
 
     # =========================================================================
     # CSV LOADING

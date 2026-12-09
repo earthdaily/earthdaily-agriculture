@@ -83,7 +83,7 @@ init()
 What this does:
 
 - Inserts `<project-root>/src` into `sys.path` so `import earthdaily.agriculture` works without an editable install.
-- `init()` resolves `<project-root>` (by walking up until it finds `pyproject.toml`), chdirs there, and loads `src/.env`. It prints the root it picked — check that line if credentials are not found, because the chdir changes which `.env` a working-directory lookup will see.
+- `init()` resolves `<project-root>` (by walking up until it finds `pyproject.toml`), chdirs there, and loads `.env` (root first, then `src/.env`). The checkout holding the package counts only if the notebook's folder is inside it, so a project outside this repo stays in its own folder whatever the kernel; `init(project_root=...)` names the folder explicitly. It prints the root it picked — check that line if credentials are not found, because the chdir changes which `.env` a working-directory lookup will see.
 
 If you've installed the package via `pip install -e ".[jupyter]"`, the `sys.path` lines are redundant but harmless — keep them so the notebook works on every teammate's machine.
 

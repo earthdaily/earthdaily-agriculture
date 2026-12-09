@@ -21,6 +21,7 @@ from typing import Any, Literal, TypedDict
 
 ConditionOperator = Literal["eq", "ne", "in", "notnull"]
 ExportFormat = Literal["csv", "parquet"]
+AuthProvider = Literal["auth0", "geosys"]
 
 
 class StepCall(TypedDict, total=False):
@@ -50,6 +51,7 @@ class EntitySource(TypedDict, total=False):
 
 
 class WorkflowSettings(TypedDict, total=False):
+    auth_provider: AuthProvider
     column_mapping: dict[str, str]
     export_format: ExportFormat
     export_manifest: bool
@@ -119,6 +121,7 @@ KEY_DOCS: dict[str, dict[str, str]] = {
         "export_manifest": "also write a `<prefix>_manifest_<ts>.json` next to each export",
         "output_uri": "second, durable copy of FLM / Difference / Zoning map files (s3:// gs:// az://)",
         "timezone": "IANA zone for the 'today' date sentinels (default UTC)",
+        "auth_provider": "auth0 (default) or geosys: identity provider for the run; APIs refusing Auth0 stay on Geosys",
     },
     "step": {
         "name": "unique step id, required; referenced by depends_on / input_from",

@@ -12,7 +12,7 @@ import requests
 from tqdm import tqdm
 
 # Internal Project Utilities
-from earthdaily.agriculture.config.urls import agro_urls
+from earthdaily.agriculture.config.urls import agro_urls, processor_api_versions
 from earthdaily.agriculture.core.api_utils import (
     average_dates_mmdd,
     export_results,
@@ -21,15 +21,25 @@ from earthdaily.agriculture.core.api_utils import (
     parse_matching_seasons,
     retry_with_backoff_no_retry_on_400,
     safe_parse_date,
+    seasons_outside_window,
 )
 from earthdaily.agriculture.core.base_extractor import BaseExtractor, cache_single_entity, requires_token
 from earthdaily.agriculture.core.choices import DataSource, MergeMode
 from earthdaily.agriculture.core.geometry import validate_wkt
-from earthdaily.agriculture.core.identity import EDAuthenticator
 from earthdaily.agriculture.core.results import BulkResult
 
 HarvestType = Literal["INSEASON_HARVEST", "HISTORICAL_HARVEST", "HARVEST_READINESS"]
-available_crops = {"CORN", "SECOND CORN", "SOYBEANS", "SUGARCANE", "OTHERS"}
+# Both spellings of second corn are accepted from the user; the request carries the one the
+# target environment's API generation expects (processor_api_versions["harvest"]).
+available_crops = {"CORN", "SECOND CORN", "2ND_CORN", "SOYBEANS", "SUGARCANE", "OTHERS"}
+_CROP_FOR_API = {
+    "legacy": {"2ND_CORN": "SECOND CORN"},  # harvest 1.1.0
+    "v1": {"SECOND CORN": "2ND_CORN"},  # harvest v1.2.1: SECOND CORN -> 422
+}
+_ROUTE_FOR_API = {"legacy": "/launch", "v1": "/v1/launch"}
+# v1.2.1 rejects values outside these (HTTP 400); legacy computed a meaningless result or crashed.
+SEASON_DURATION_RANGE = (1, 365)
+YEAR_RANGE = (2000, 2100)
 
 
 def require_harvest_params(func):
@@ -55,7 +65,7 @@ class HarvestExtractor(BaseExtractor):
 
     Documentation: https://docs.earthdaily.com/agro/library/Harvest_Detection/?utm_source=github&utm_medium=repo&utm_campaign=earthdaily-agriculture&utm_content=docstring
     Notebook: https://github.com/earthdaily/Examples-and-showcases/blob/main/agriculture/EDAgriculture_harvest.ipynb
-    OpenAPI: https://harvest-detection.aws.geosys.com/openapi.json
+    OpenAPI: https://harvest-detection.aws.geosys.com/v1/openapi.json
     Operation: POST /launch
 
     Args (setup_harvest_parameters):
@@ -74,6 +84,9 @@ class HarvestExtractor(BaseExtractor):
     recomputed over the retained years (MM-DD). ``historical_harvest_average`` (the raw API
     average over all 5 seasons) is left untouched.
 
+    Second corn may be given as ``SECOND CORN`` or ``2ND_CORN``; the request uses the spelling
+    the environment's API version expects.
+
     Entity fields (via column_mapping):
         id, geometry, crop (required); historical_seasons (optional — HISTORICAL_HARVEST only).
         sowing_date is NOT read: the season window comes from setup.
@@ -86,6 +99,11 @@ class HarvestExtractor(BaseExtractor):
         HARVEST_READINESS: entity_id, harvest_readiness_date, is_ready
     """
 
+    #: Accepts the Auth0 token on prod since the 2026-12-07 deployment (ITPROD-3773; an
+    #: EarthDaily API token of an account linked to Geosys passes auth). Preprod stays on
+    #: Geosys until its Auth0 token is linked (config.urls.auth0_linked_envs).
+    AUTH0_SUPPORTED = True
+
     def __init__(self, bearer_token, token_expiration, config, workflow_ref=None):
         #  Initialize BaseExtractor first (sets env, paths, logger, credentials, etc.)
         super().__init__(bearer_token, token_expiration, config, workflow_ref)
@@ -94,17 +112,10 @@ class HarvestExtractor(BaseExtractor):
 
         # Get resource URL
         self.harvest_url = agro_urls["harvest_url"][self.env]
+        self.harvest_api = processor_api_versions["harvest"][self.env]
 
-        self.logger.debug(f"Harvest URL configured: {self.harvest_url}")
+        self.logger.debug(f"Harvest URL configured: {self.harvest_url} (API {self.harvest_api})")
         self.logger.info(f"🌾 HarvestExtractor ready for {self.env} environment")
-
-    def get_new_token(self):
-        """
-        Implements token refresh logic for HarvestExtractor.
-        Called automatically by BaseExtractor.ensure_token_valid() if token is expired.
-        """
-        self.logger.debug("Getting new token for HarvestExtractor")
-        return EDAuthenticator.get_new_token(env=self.env)
 
     @staticmethod
     def validate_crop(crop: str, available_crops: set):
@@ -184,6 +195,20 @@ class HarvestExtractor(BaseExtractor):
             error_msg = f"Invalid season_start_day={season_start_day}. Must be between 1 and 31."
             log.error(error_msg)
             raise ValueError(error_msg)
+
+        # Duration and year bounds (enforced server-side from harvest v1.2.1, HTTP 400)
+        for name, value, (low, high) in (
+            ("season_duration", season_duration, SEASON_DURATION_RANGE),
+            ("year", year, YEAR_RANGE),
+        ):
+            try:
+                in_range = low <= int(value) <= high
+            except (TypeError, ValueError):
+                in_range = False
+            if not in_range:
+                error_msg = f"Invalid {name}={value}. Must be an integer between {low} and {high}."
+                log.error(error_msg)
+                raise ValueError(error_msg)
 
         # Data source validation
         data_source = self._check_choice("data_source", data_source, DataSource)
@@ -270,8 +295,10 @@ class HarvestExtractor(BaseExtractor):
             log.error(f"Crop validation failed for entity {entity_id}: {e}")
             raise
 
-        # Step 2: API URL construction
-        url = f"{self.harvest_url}/launch"
+        # Step 2: API URL construction — route and crop spelling follow the env's API generation
+        api = getattr(self, "harvest_api", None) or processor_api_versions["harvest"][self.env]
+        url = f"{self.harvest_url}{_ROUTE_FOR_API[api]}"
+        crop = _CROP_FOR_API[api].get(crop, crop)
 
         # --- Params dict ---
         params_list = [
@@ -437,6 +464,15 @@ class HarvestExtractor(BaseExtractor):
                 except (ValueError, TypeError):
                     target_year = None
                 seasons = parse_matching_seasons(historical_seasons)
+                dropped = seasons_outside_window(seasons, target_year)
+                if dropped:
+                    window = (
+                        f"{target_year - 5}-{target_year - 1}" if target_year is not None else "none (year not set)"
+                    )
+                    log.warning(
+                        f"Entity {entity_id}: historical_seasons {dropped} outside the API's 5-season "
+                        f"window ({window}) — no harvest returned for them, ignored"
+                    )
 
                 # Parse each season's harvest date, then keep only the matching years.
                 harvest_by_year = {}

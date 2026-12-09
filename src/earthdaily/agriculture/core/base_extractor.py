@@ -2,16 +2,19 @@ import hashlib
 import json
 import os
 import tempfile
+import threading
 import time
 from datetime import date, datetime
 from functools import wraps
 from pathlib import Path
 
 import pandas as pd
+import requests
 from loguru import logger
 
+from earthdaily.agriculture.core import auth
 from earthdaily.agriculture.core._fs import apply_output_prefix
-from earthdaily.agriculture.core.api_utils import export_results
+from earthdaily.agriculture.core.api_utils import coerce_numeric_columns, export_results
 from earthdaily.agriculture.core.choices import check_choice, check_choices
 from earthdaily.agriculture.core.logging_setup import setup_logging
 from earthdaily.agriculture.core.rate_limit import RateLimiter, validate_rate_limit
@@ -87,18 +90,47 @@ def cache_single_entity(params_attr):
     return decorator
 
 
+def _call_tagged(func, self, *args, **kwargs):
+    """Call ``func`` and tag an ``HTTPError`` with the bearer token its request carried.
+
+    Tagged once, by the innermost decorated method: an outer one must judge the failure by
+    the token the request really used, not by the token it held before an inner method
+    switched providers (else it would retry a call that already failed on Geosys).
+    """
+    token = getattr(self, "bearer_token", None)
+    try:
+        return func(self, *args, **kwargs)
+    except requests.exceptions.HTTPError as err:
+        if not hasattr(err, "_edagro_token_sent"):
+            err._edagro_token_sent = token
+        raise
+
+
 def requires_token(func):
     """Decorator to ensure a valid token before executing API methods.
 
     Calls ``self.ensure_token_valid()`` (defined on :class:`BaseExtractor`)
     before the wrapped method runs. Canonical home for the decorator that was
     previously copy-pasted into every extractor/service module.
+
+    It is also where the **one-shot Auth0 -> Geosys fallback** happens: when the
+    wrapped call raises an ``HTTPError`` whose response refuses the Auth0 token
+    (:func:`~earthdaily.agriculture.core.auth.is_auth_refusal`), the extractor
+    switches to the Geosys token (``_fall_back_to_geosys``) and the call is made
+    once more. Every API method rebuilds its ``Authorization`` header from
+    ``self.bearer_token``, so the retry carries the new token.
     """
 
     @wraps(func)
     def wrapper(self, *args, **kwargs):
         self.ensure_token_valid()  # check/refresh token before running
-        return func(self, *args, **kwargs)
+        try:
+            return _call_tagged(func, self, *args, **kwargs)
+        except requests.exceptions.HTTPError as err:
+            fall_back = getattr(self, "_fall_back_to_geosys", None)
+            if fall_back is None or not fall_back(err.response, err._edagro_token_sent):
+                raise
+            return _call_tagged(func, self, *args, **kwargs)
 
     return wrapper
 
@@ -145,21 +177,18 @@ class BaseExtractor:
     # Fields that contain dates and should be normalized to YYYY-MM-DD
     DATE_FIELDS = {"start_date", "end_date", "sowing_date", "emergence_date"}
 
-    #: Which identity provider this extractor's token comes from.
-    #:
-    #: ``"geosys"`` (the default, and every extractor but LRTS) means the token
-    #: is the OAuth bearer from ``EDAuthenticator``, shared across the whole
-    #: workflow. ``"eds"`` means it came from
-    #: :class:`~earthdaily.agriculture.core.identity_eds.EDSAuthenticator`.
-    #:
-    #: This exists because :meth:`ensure_token_valid` syncs the token from
-    #: ``workflow_ref`` whenever there is one — which is the normal path. Without
-    #: a marker, an extractor on a second provider would have its access token
-    #: silently overwritten with the Geosys one before every call, and fail with
-    #: a 401 that points nowhere near the cause. Extractors that authenticate
-    #: elsewhere override this and refresh through their own
-    #: :meth:`get_new_token`.
-    AUTH_PROVIDER = "geosys"
+    #: Whether this extractor's API accepts the **Auth0** token (the EDS API-token
+    #: exchange). True by default; False on the APIs measured to refuse it (the
+    #: ``*.aws.geosys.com`` processors, the Lambda URLs, ``api.geosys.com``,
+    #: field-borders). Such an extractor always uses the Geosys token. Flip it to
+    #: True when the API starts accepting Auth0: that is the whole change.
+    #: See :mod:`earthdaily.agriculture.core.auth` and docs/internal doc 22.
+    AUTH0_SUPPORTED = True
+
+    #: Whether this extractor's API accepts the **Geosys** token. False only for
+    #: APIs that take nothing but the Auth0 token (LRTS): the global provider
+    #: choice and the runtime fallback then do not apply.
+    GEOSYS_SUPPORTED = True
 
     #: HTTP requests per second (retries included) for a bulk run by default, or ``None``
     #: for no limit.
@@ -312,6 +341,105 @@ class BaseExtractor:
 
         # 📝 Logging setup
         self._setup_logger()
+
+        # 🔑 Identity provider (Auth0 by default, Geosys as the fallback)
+        self._init_auth()
+
+    # -------------------------------
+    # 🔑 IDENTITY PROVIDER
+    # -------------------------------
+
+    #: Classes whose "uses the Geosys token because ..." line was already logged
+    #: this process: one line per class, not one per extractor instance.
+    _auth_reason_logged: set = set()
+
+    def _init_auth(self):
+        """Resolve which identity provider this extractor uses (``self.auth_provider``).
+
+        Decided once here from the class flags, the run-wide choice and what is
+        configured (see :func:`earthdaily.agriculture.core.auth.resolve_provider`).
+        Can only change afterwards through the one-shot runtime fallback.
+        """
+        self._auth_lock = threading.Lock()
+        self._auth_fell_back = False
+        workflow_choice = getattr(self.workflow_ref, "auth_provider", None) if self.workflow_ref is not None else None
+        global_provider = auth.resolve_global_provider(
+            workflow_choice if isinstance(workflow_choice, str) else None, self.config
+        )
+        self.auth_provider, reason = auth.resolve_provider(
+            global_provider=global_provider,
+            env=self.env,
+            auth0_supported=self.AUTH0_SUPPORTED,
+            geosys_supported=self.GEOSYS_SUPPORTED,
+            auth0_env=self._auth0_env(),
+            api_token=self._eds_api_token(),
+        )
+        name = type(self).__name__
+        if reason and name not in BaseExtractor._auth_reason_logged:
+            BaseExtractor._auth_reason_logged.add(name)
+            self.logger.info(f"🔑 {name} uses the Geosys token: {reason}")
+        self.logger.debug(f"🔑 {name} identity provider: {self.auth_provider}")
+
+    def _current_auth_provider(self) -> str:
+        """``self.auth_provider``, or ``geosys`` on an instance built without ``__init__`` (tests)."""
+        return getattr(self, "auth_provider", auth.GEOSYS)
+
+    def _auth0_env(self) -> str:
+        """Environment of the Auth0 exchange: ``WorkflowManager.eds_env`` when set, else ``self.env``."""
+        eds_env = (
+            getattr(self.workflow_ref, "eds_env", None) if getattr(self, "workflow_ref", None) is not None else None
+        )
+        return eds_env if isinstance(eds_env, str) and eds_env else self.env
+
+    def _eds_api_token(self):
+        """An explicit EDS API token for this extractor (``eds_api_token`` attribute or config key)."""
+        explicit = getattr(self, "eds_api_token", None)
+        if explicit:
+            return explicit
+        config = getattr(self, "config", None) or {}
+        return config.get("eds_api_token") if isinstance(config, dict) else None
+
+    def _fall_back_to_geosys(self, response, token_used=None) -> bool:
+        """Switch to the Geosys token after an API refused the Auth0 one. Called by ``@requires_token``.
+
+        One-shot per extractor: once switched, it stays on Geosys for the run, and a
+        warning names the API, so a capability flag that is out of date shows up in
+        the logs instead of as a wall of failures.
+
+        Args:
+            response: The refused ``requests.Response``.
+            token_used: The bearer token the failed call carried. The caller retries
+                only when the token now in hand differs, so a call that already ran on
+                the Geosys token (or nested decorated methods) is not retried twice.
+
+        Returns:
+            True when the call should be retried with the token now in hand.
+        """
+        if not getattr(self, "GEOSYS_SUPPORTED", True) or not auth.is_auth_refusal(response):
+            return False
+        lock = getattr(self, "_auth_lock", None) or threading.Lock()
+        with lock:
+            if self._current_auth_provider() == auth.AUTH0:
+                if not auth.has_credentials(auth.GEOSYS, self.env):
+                    self.logger.error(
+                        f"🔑 {type(self).__name__}: the API refused the Auth0 token "
+                        f"(HTTP {getattr(response, 'status_code', '?')}) and no Geosys credentials are set "
+                        f"({self.env.upper()}_API_USERNAME / _API_PASSWORD) to fall back on. If this API does "
+                        f"not accept Auth0 yet, set AUTH0_SUPPORTED = False on {type(self).__name__}."
+                    )
+                    return False
+                self.logger.warning(
+                    f"🔑 {type(self).__name__}: the API refused the Auth0 token "
+                    f"(HTTP {getattr(response, 'status_code', '?')}); using the Geosys token for the rest of the run. "
+                    f"Set AUTH0_SUPPORTED = False on {type(self).__name__} if this API does not accept Auth0."
+                )
+                self.auth_provider = auth.GEOSYS
+                self._auth_fell_back = True
+                self.bearer_token, self.token_expiration = None, None
+            elif not getattr(self, "_auth_fell_back", False):
+                return False
+        self.ensure_token_valid()
+        return self.bearer_token != token_used
 
     # -------------------------------
     # 📝 LOGGING SETUP
@@ -940,7 +1068,9 @@ class BaseExtractor:
         try:
             fd, tmp_path = tempfile.mkstemp(suffix=".parquet", dir=path.parent)
             os.close(fd)
-            combined.to_parquet(tmp_path, index=False)
+            # A numeric column with API text ("NaN") next to numbers would make pyarrow
+            # reject the whole cache write; convert only such mixed columns.
+            coerce_numeric_columns(combined, mixed_only=True).to_parquet(tmp_path, index=False)
             Path(tmp_path).replace(path)
         except Exception as e:
             self.logger.error(f"[Cache] Failed to write cache {path.name}: {e}")
@@ -1223,7 +1353,9 @@ class BaseExtractor:
             path.parent.mkdir(parents=True, exist_ok=True)
             fd, tmp_path = tempfile.mkstemp(suffix=".parquet", dir=path.parent)
             os.close(fd)
-            combined.to_parquet(tmp_path, index=False)
+            # A numeric column with API text ("NaN") next to numbers would make pyarrow
+            # reject the whole cache write; convert only such mixed columns.
+            coerce_numeric_columns(combined, mixed_only=True).to_parquet(tmp_path, index=False)
             Path(tmp_path).replace(path)
         except Exception as e:
             self.logger.error(f"[SpatialCache] Failed to write cache {path.name}: {e}")
@@ -1875,16 +2007,20 @@ class BaseExtractor:
 
     def ensure_token_valid(self):
         """
-        Ensure the current token is valid.
-        - If part of a workflow, delegate refresh to workflow manager.
-        - If standalone, refresh locally using get_new_token method.
-        """
-        # The workflow's token belongs to one identity provider. Syncing it into an
-        # extractor authenticated somewhere else would overwrite a valid token with
-        # a foreign one on every call — so only delegate when the providers match.
-        workflow_provider = getattr(self.workflow_ref, "AUTH_PROVIDER", "geosys") if self.workflow_ref else None
+        Ensure the current token is valid, for this extractor's identity provider.
 
-        if self.workflow_ref and workflow_provider == self.AUTH_PROVIDER:
+        - **Geosys, inside a workflow**: delegate to the workflow manager's shared
+          Geosys token (refreshed there) and sync it.
+        - **Otherwise** (standalone, or Auth0): refresh through :meth:`get_new_token`
+          when the token is expired, or when the token in hand was issued by the
+          OTHER provider (read from its JWT issuer, see
+          :func:`~earthdaily.agriculture.core.auth.token_provider`). The second case
+          is the usual one for Auth0: callers hand every extractor
+          ``WorkflowManager.bearer_token``, which is the Geosys token.
+        """
+        provider = self._current_auth_provider()
+
+        if self.workflow_ref and provider == auth.GEOSYS:
             # ✅ Use the shared refresh mechanism in the workflow
             self.logger.debug("Delegating token refresh to workflow manager")
             self.workflow_ref.refresh_token_if_needed()
@@ -1892,33 +2028,49 @@ class BaseExtractor:
             self.bearer_token = self.workflow_ref.bearer_token
             self.token_expiration = self.workflow_ref.token_expiration
             self.logger.debug("Token synced from workflow manager")
+            return
 
-        elif self.is_token_expired():
-            # Covers both standalone extractors and those on a second identity
-            # provider inside a workflow: get_new_token() is the override point,
-            # and an extractor whose provider differs routes through it (which
-            # may still consult workflow_ref for a shared token of ITS provider).
-            self.logger.info("🔄 Token expired — refreshing locally...")
+        held_by = auth.token_provider(getattr(self, "bearer_token", None))
+        wrong_provider = held_by is not None and held_by != provider
+        if wrong_provider or self.is_token_expired():
+            # get_new_token() is the override point; for Auth0 it still prefers the
+            # workflow's shared token of that provider when there is one.
+            if wrong_provider:
+                self.logger.debug(f"Token in hand is a {held_by} token; this extractor uses {provider}")
+            else:
+                self.logger.info("🔄 Token expired — refreshing locally...")
             try:
                 new_token, exp_time = self.get_new_token()
                 self.bearer_token = new_token
                 self.token_expiration = exp_time
-                self.logger.success("✅ Token refreshed successfully")
+                self.logger.success(f"✅ Token refreshed successfully ({provider})")
             except Exception as e:
-                self.logger.error(f"❌ Token refresh failed: {e}")
+                self.logger.error(f"❌ Token refresh failed ({provider}): {e}")
                 raise
 
     def get_new_token(self):
         """
-        Default implementation of token refresh logic.
-        Uses EDAuthenticator to get a new token based on environment.
-        Child classes can override this if they need custom token logic.
-        """
-        from earthdaily.agriculture.core.identity import EDAuthenticator
+        Get a fresh ``(token, expires_at)`` from this extractor's identity provider.
 
-        self.logger.debug(f"Requesting new token for environment: {self.env}")
-        new_token, exp_time = EDAuthenticator.get_new_token(env=self.env)
-        return new_token, exp_time
+        - **Auth0**: the workflow manager's shared token (one exchange serves the whole
+          run) unless an explicit ``eds_api_token`` was given, which must win; otherwise
+          a direct EDS exchange.
+        - **Geosys**: the password grant (``EDAuthenticator``).
+
+        Only extractors that authenticate some other way override this (WeatherFlow).
+        """
+        provider = self._current_auth_provider()
+        if provider == auth.AUTH0:
+            explicit = self._eds_api_token()
+            if self.workflow_ref is not None and not explicit:
+                get_token = getattr(self.workflow_ref, "get_token", None)
+                if callable(get_token):
+                    return get_token(auth.AUTH0)
+            self.logger.debug(f"Exchanging the EDS API token for env: {self._auth0_env()}")
+            return auth.get_new_token(auth.AUTH0, self._auth0_env(), api_token=explicit)
+
+        self.logger.debug(f"Requesting new Geosys token for environment: {self.env}")
+        return auth.get_new_token(auth.GEOSYS, self.env)
 
     # -------------------------------
     # 🔀 MERGE RESULTS

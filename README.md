@@ -105,7 +105,7 @@ See the [documentation](https://docs.earthdaily.com/agro/?utm_source=github&utm_
 
 Make sure you have valid credentials. If you need to get trial access, please register [here](https://earthdaily.com/ag-contact).
 
-This package requires Python **3.10 or newer** and is tested on 3.10, 3.11, 3.12 and 3.13. Python **3.12.x** is recommended and is the primary CI target.
+This package requires Python **3.10 or newer** and is tested on 3.10, 3.11, 3.12, 3.13 and 3.14. Python **3.12.x** is recommended and is the primary CI target.
 
 ### Installation
 
@@ -149,9 +149,10 @@ PROD_API_CLIENT_ID=
 PROD_API_CLIENT_SECRET=
 PROD_API_USERNAME=
 PROD_API_PASSWORD=
+PROD_EDS_API_TOKEN=
 ```
 
-For the preprod environment, use `PREPROD_API_*` variants. If you also want to route outputs to S3, set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
+`PROD_EDS_API_TOKEN` is optional and recommended: on prod the package signs in with this EarthDaily API token wherever the API accepts it, and uses the `PROD_API_*` credentials for the rest (or if an API refuses the token). Generate it at [console.earthdaily.com](https://console.earthdaily.com) (account > API tokens). For the preprod environment, use the `PREPROD_API_*` and `PREPROD_EDS_API_TOKEN` variants. If you also want to route outputs to S3, set `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`.
 
 3. Install the Jupyter Notebook extras
 

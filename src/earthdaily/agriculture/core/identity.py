@@ -23,12 +23,15 @@ class EDAuthenticator:
             see :mod:`earthdaily.agriculture.core.storage`.
     """
 
-    def __init__(self, env: str = "prod"):
+    def __init__(self, env: str = "prod", login: bool = True):
         """
         Initialize EDAuthenticator.
 
         Args:
-            env: Environment to use ('prod' or 'pre-prod'). Default: 'na'
+            env: Environment to use ('prod' or 'preprod'). Default: 'prod'
+            login: Get a token now (default). ``False`` builds the object without
+                logging in, for an Auth0-only setup with no Geosys credentials:
+                ``bearer_token`` stays None until :meth:`refresh_token` is called.
         """
         self.env = env
         self.bearer_token: str | None = None
@@ -36,7 +39,8 @@ class EDAuthenticator:
         self._s3_client: Any = None  # see the `s3_client` property
 
         # Auto-initialize token
-        self.bearer_token, self.expiration_date = self.get_new_token(env)
+        if login:
+            self.bearer_token, self.expiration_date = self.get_new_token(env)
 
     @staticmethod
     def _get_env_var(env: str, var_name: str, default=None):

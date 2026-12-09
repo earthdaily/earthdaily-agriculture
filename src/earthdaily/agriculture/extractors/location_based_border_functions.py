@@ -36,7 +36,6 @@ from earthdaily.agriculture.core.api_utils import (
 from earthdaily.agriculture.core.base_extractor import BaseExtractor, cache_single_entity, requires_token
 from earthdaily.agriculture.core.choices import MergeMode
 from earthdaily.agriculture.core.geometry import validate_wkt
-from earthdaily.agriculture.core.identity import EDAuthenticator
 from earthdaily.agriculture.core.results import BulkResult
 
 
@@ -90,6 +89,10 @@ class LocationBasedBorderExtractor(BaseExtractor):
         (e.g. area, sourceId).
     """
 
+    #: Auth0 token refused by this API (field-borders API: 401 to the Auth0 token (prod, 2026-12-02)): always the Geosys
+    #: token. Set True once the API accepts Auth0 (see core/auth.py).
+    AUTH0_SUPPORTED = False
+
     def __init__(self, bearer_token, token_expiration, config, workflow_ref=None):
         super().__init__(bearer_token, token_expiration, config, workflow_ref)
 
@@ -98,11 +101,6 @@ class LocationBasedBorderExtractor(BaseExtractor):
 
         self.logger.debug(f"Location-based border URL configured: {self.location_based_border_url}")
         self.logger.info(f"LocationBasedBorderExtractor ready for {self.env} environment")
-
-    def get_new_token(self):
-        """Implements token refresh logic for LocationBasedBorderExtractor."""
-        self.logger.debug("Getting new token for LocationBasedBorderExtractor")
-        return EDAuthenticator.get_new_token(env=self.env)
 
     # -------------------------------------------------------------------------
     # SETUP

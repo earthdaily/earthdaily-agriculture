@@ -43,6 +43,16 @@ class TestSetupDiseaseParameters:
         assert params["end_date"] == "2025-10-01"
         assert params["partial_frequency"] == 25
 
+    def test_publish_af_defaults_to_false(self, disease_extractor):
+        with patch.object(disease_extractor, "ensure_token_valid"):
+            disease_extractor.setup_disease_parameters()
+        assert disease_extractor.disease_params["publish_af"] is False
+
+    @pytest.mark.parametrize("bad", [1, "true", None])
+    def test_publish_af_must_be_a_bool(self, disease_extractor, bad):
+        with patch.object(disease_extractor, "ensure_token_valid"), pytest.raises(ValueError, match="publish_af"):
+            disease_extractor.setup_disease_parameters(publish_af=bad)
+
     def test_setup_sets_cache_key_columns(self, disease_extractor):
         """Setup should configure cache_key_columns to [mapped id, 'date']."""
         with patch.object(disease_extractor, "ensure_token_valid"):

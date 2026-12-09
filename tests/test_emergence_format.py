@@ -6,6 +6,8 @@ Tests for EmergenceExtractor.format_emergence_json():
     - Edge cases (missing 'data' key, non-dict input, unknown emergence_type)
 """
 
+from unittest.mock import MagicMock, patch
+
 import pandas as pd
 import pytest
 
@@ -207,6 +209,25 @@ class TestFormatEmergenceJsonHistoricalMatchingSeasons:
         for n in range(1, 6):
             assert row[f"emergence_year_{n}"] is None
         assert row["avg_emergence_matching_years"] is None
+
+    @pytest.mark.parametrize(
+        ("seasons", "warned"),
+        [([2019, 2022, 2025], [2019, 2025]), ([2020, 2024], None), (None, None)],
+    )
+    def test_out_of_window_years_warn(
+        self, configured_emergence_extractor, sample_emergence_historical_response, seasons, warned
+    ):
+        """Matching seasons outside the 2020-2024 window are named in one warning, not dropped silently."""
+        ext = self._historical(configured_emergence_extractor)
+        log = MagicMock()
+        with patch.object(ext, "get_contextualized_logger", return_value=log):
+            ext.format_emergence_json(sample_emergence_historical_response, historical_seasons=seasons)
+        warnings = [c.args[0] for c in log.warning.call_args_list if "outside the API's 5-season window" in c.args[0]]
+        if warned is None:
+            assert warnings == []
+        else:
+            assert len(warnings) == 1
+            assert str(warned) in warnings[0] and "(2020-2024)" in warnings[0]
 
     def test_whitespace_tokens_ignored(self, configured_emergence_extractor, sample_emergence_historical_response):
         """Whitespace / empty tokens in the string are ignored, not errored."""

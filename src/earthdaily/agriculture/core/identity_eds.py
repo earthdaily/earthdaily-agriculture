@@ -1,5 +1,5 @@
 """
-EarthDaily Data Studio (EDS) identity — the second identity provider.
+EarthDaily Data Store (EDS) identity — the second identity provider.
 
 Used by the vegetation time-series extractor that authenticates against EDS;
 every other
@@ -104,7 +104,7 @@ EXPIRY_SAFETY_MARGIN_SECONDS = 300
 
 
 class EDSAuthenticator:
-    """OAuth2 ``client_credentials`` exchange against EarthDaily Data Studio.
+    """OAuth2 ``client_credentials`` exchange against EarthDaily Data Store.
 
     Stateless by design — :class:`BaseExtractor` already owns the token and its
     expiry, so this only performs the exchange. That mirrors how

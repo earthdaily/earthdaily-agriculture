@@ -25,7 +25,6 @@ from earthdaily.agriculture.core.api_utils import (
 )
 from earthdaily.agriculture.core.base_extractor import BaseExtractor, cache_single_entity, requires_token
 from earthdaily.agriculture.core.choices import MergeMode
-from earthdaily.agriculture.core.identity import EDAuthenticator
 from earthdaily.agriculture.core.results import RegionalBulkResult
 
 # Allowed values: one list each, read by the validator (BaseExtractor._check_choice)
@@ -105,14 +104,6 @@ class RegionalExtractor(BaseExtractor):
 
         self.logger.debug(f"Regional URL configured: {self.regional_url}")
         self.logger.info(f"🛰️ Regional Extractor ready for {self.env} environment")
-
-    def get_new_token(self):
-        """
-        Implements token refresh logic for RegionalExtractor.
-        Called automatically by BaseExtractor.ensure_token_valid() if token is expired.
-        """
-        self.logger.debug("Getting new token for RegionalExtractor")
-        return EDAuthenticator.get_new_token(env=self.env)
 
     def setup_regional_parameters(
         self,

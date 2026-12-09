@@ -21,11 +21,11 @@ from earthdaily.agriculture.core.api_utils import (
     parse_matching_seasons,
     retry_with_backoff_no_retry_on_400,
     safe_parse_date,
+    seasons_outside_window,
 )
 from earthdaily.agriculture.core.base_extractor import BaseExtractor, cache_single_entity, requires_token
 from earthdaily.agriculture.core.choices import DataSource, MergeMode
 from earthdaily.agriculture.core.geometry import validate_wkt
-from earthdaily.agriculture.core.identity import EDAuthenticator
 from earthdaily.agriculture.core.results import BulkResult
 
 EmergenceType = Literal["INSEASON", "HISTORICAL", "DELAY"]
@@ -57,7 +57,7 @@ class EmergenceExtractor(BaseExtractor):
 
     Documentation: https://docs.earthdaily.com/agro/library/Emergence/?utm_source=github&utm_medium=repo&utm_campaign=earthdaily-agriculture&utm_content=docstring
     Notebook:      EDAgriculture_Emergence_Processor_Function_Dev.ipynb
-    OpenAPI:       https://emergence-detection.aws.geosys.com/openapi.json
+    OpenAPI:       https://emergence-detection.aws.geosys.com/v1/openapi.json
     Operation:     POST /launch
 
     Args (setup_emergence_parameters):
@@ -87,6 +87,11 @@ class EmergenceExtractor(BaseExtractor):
         avg_emergence_matching_years (MM-DD)
     """
 
+    #: Accepts the Auth0 token on prod since the 2026-12-07 deployment (ITPROD-3773; an
+    #: EarthDaily API token of an account linked to Geosys passes auth). Preprod stays on
+    #: Geosys until its Auth0 token is linked (config.urls.auth0_linked_envs).
+    AUTH0_SUPPORTED = True
+
     def __init__(self, bearer_token, token_expiration, config, workflow_ref=None):
         #  Initialize BaseExtractor first (sets env, paths, logger, credentials, etc.)
         super().__init__(bearer_token, token_expiration, config, workflow_ref)
@@ -98,14 +103,6 @@ class EmergenceExtractor(BaseExtractor):
 
         self.logger.debug(f"Emergence URL configured: {self.emergence_url}")
         self.logger.info(f"🌱 EmergenceExtractor ready for {self.env} environment")
-
-    def get_new_token(self):
-        """
-        Implements token refresh logic for EmergenceExtractor.
-        Called automatically by BaseExtractor.ensure_token_valid() if token is expired.
-        """
-        self.logger.debug("Getting new token for EmergenceExtractor")
-        return EDAuthenticator.get_new_token(env=self.env)
 
     @staticmethod
     def validate_crop(crop: str, available_crops: set):
@@ -436,6 +433,15 @@ class EmergenceExtractor(BaseExtractor):
                 except (ValueError, TypeError):
                     target_year = None
                 seasons = parse_matching_seasons(historical_seasons)
+                dropped = seasons_outside_window(seasons, target_year)
+                if dropped:
+                    window = (
+                        f"{target_year - 5}-{target_year - 1}" if target_year is not None else "none (year not set)"
+                    )
+                    log.warning(
+                        f"Entity {entity_id}: historical_seasons {dropped} outside the API's 5-season "
+                        f"window ({window}) — no emergence returned for them, ignored"
+                    )
 
                 # Parse each season's emergence date, then keep only the matching years.
                 emergence_by_year = {}

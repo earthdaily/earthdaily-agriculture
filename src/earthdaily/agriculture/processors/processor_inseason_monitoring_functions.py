@@ -23,7 +23,6 @@ from earthdaily.agriculture.core.api_utils import (
 from earthdaily.agriculture.core.base_extractor import BaseExtractor, cache_single_entity, requires_token
 from earthdaily.agriculture.core.choices import DataSource, MergeMode
 from earthdaily.agriculture.core.geometry import validate_wkt
-from earthdaily.agriculture.core.identity import EDAuthenticator
 from earthdaily.agriculture.core.results import BulkResult
 
 available_crops = {"CORN", "SECOND CORN", "SOYBEANS", "SUGARCANE", "COTTON", "OTHERS"}
@@ -53,7 +52,7 @@ class InSeasonMonitoringExtractor(BaseExtractor):
 
     Documentation: https://docs.earthdaily.com/agro/library/Api_reference/?utm_source=github&utm_medium=repo&utm_campaign=earthdaily-agriculture&utm_content=docstring
     Notebook: https://github.com/earthdaily/Examples-and-showcases/blob/main/agriculture/EDAgriculture_InSeasonMonitoring.ipynb
-    OpenAPI: https://5gciu5p2msxwjrt54fks3kvvxu0oxdyr.lambda-url.us-east-1.on.aws/v1/openapi.json
+    OpenAPI: https://inseason-monitoring.aws.geosys.com/v1/openapi.json
     Operation: POST /launch
 
     Args (setup_inseason_monitoring_parameters):
@@ -72,6 +71,11 @@ class InSeasonMonitoringExtractor(BaseExtractor):
         entity_id, + in-season monitoring metrics and alerts
     """
 
+    #: Accepts the Auth0 token on prod since the 2026-12-07 deployment (ITPROD-3773; an
+    #: EarthDaily API token of an account linked to Geosys passes auth). Preprod stays on
+    #: Geosys until its Auth0 token is linked (config.urls.auth0_linked_envs).
+    AUTH0_SUPPORTED = True
+
     def __init__(self, bearer_token, token_expiration, config, workflow_ref=None):
         # ✅ Initialize BaseExtractor first (sets env, paths, logger, credentials, etc.)
         super().__init__(bearer_token, token_expiration, config, workflow_ref)
@@ -87,27 +91,6 @@ class InSeasonMonitoringExtractor(BaseExtractor):
             self.logger.info(f"📁 Output path set to: {self.output_path}")
         if self.partial_path:
             self.logger.info(f"📦 Partial results path: {self.partial_path}")
-
-    def get_new_token(self):
-        """
-        Implements token refresh logic for InSeasonExtractor.
-        Called automatically by BaseExtractor.ensure_token_valid() if token is expired.
-        """
-        self.logger.info("🔑 Refreshing API token for InSeasonMonitoringExtractor...")
-        try:
-            new_token, exp_time = EDAuthenticator.get_new_token(
-                client_id=self.client_id,
-                client_secret=self.client_secret,
-                username=self.api_username,
-                password=self.api_password,
-                env=self.env,
-            )
-            self.logger.info("✅ Token refreshed successfully")
-            self.logger.debug(f"New token expires at: {datetime.fromtimestamp(exp_time)}")
-            return new_token, exp_time
-        except Exception as e:
-            self.logger.error(f"Failed to refresh token: {str(e)}")
-            raise
 
     @staticmethod
     def validate_crop(crop: str, available_crops: set):
@@ -281,7 +264,13 @@ class InSeasonMonitoringExtractor(BaseExtractor):
         }
 
         # --- Payload ---
-        payload = {"id": self.get_entity_value(entity_data, "id"), "geometry": geometry}
+        # The body's "id" is a platform SeasonField id. With dataSource=MR the processor
+        # answers 500 for any id it does not know (verified on prod 2026-12-07: same request
+        # without "id" = 200), so MR sends the geometry only. The response then carries
+        # id="" and process_single_entity_inseason_monitoring() stamps our own id back.
+        payload = {"geometry": geometry}
+        if params["data_source"] != "MR":
+            payload = {"id": self.get_entity_value(entity_data, "id"), **payload}
 
         # Step 3: Request data
         try:

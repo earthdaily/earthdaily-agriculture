@@ -34,6 +34,7 @@ generated context. The project still works; the user can re-run the generator
 later.
 """
 
+import fnmatch
 import os
 import shutil
 import subprocess
@@ -122,6 +123,9 @@ BACKOFFICE_PRUNE = (
 # exploratory space and ships as an empty scaffold.
 DOCS_PRESERVE = {"study"}
 
+# Doc pages for internal readers only (same rule as release/public_allowlist.yml).
+INTERNAL_PAGE_GLOB = "*-internal.md"
+
 # Personal skill install target. Overridable via the EDAGRO_PERSONAL_SKILL_DIR
 # env var (useful for CI / sandboxes that don't want `~` writes).
 PERSONAL_SKILL_DIR = Path(
@@ -132,11 +136,12 @@ PERSONAL_SKILL_DIR = Path(
 ).expanduser()
 
 
-def _copy_tree_into(src: Path, dest: Path, *, skip: set[str] | None = None) -> int:
+def _copy_tree_into(src: Path, dest: Path, *, skip: set[str] | None = None, exclude: tuple[str, ...] = ()) -> int:
     """Copy the contents of `src` into `dest`, returning the number of files written.
 
     Entries named in `skip` are left alone, which is how `docs/study/` survives
-    a copy that would otherwise merge over it.
+    a copy that would otherwise merge over it. File names matching an `exclude`
+    glob are not copied, at any depth.
     """
     skip = skip or set()
     dest.mkdir(parents=True, exist_ok=True)
@@ -144,8 +149,11 @@ def _copy_tree_into(src: Path, dest: Path, *, skip: set[str] | None = None) -> i
     for entry in sorted(src.iterdir()):
         if entry.name in skip or entry.name.startswith("."):
             continue
+        if entry.is_file() and any(fnmatch.fnmatch(entry.name, g) for g in exclude):
+            continue
         if entry.is_dir():
-            shutil.copytree(entry, dest / entry.name, dirs_exist_ok=True)
+            ignore = shutil.ignore_patterns(*exclude) if exclude else None
+            shutil.copytree(entry, dest / entry.name, dirs_exist_ok=True, ignore=ignore)
             written += sum(1 for p in (dest / entry.name).rglob("*") if p.is_file())
         else:
             shutil.copy2(entry, dest / entry.name)
@@ -192,8 +200,16 @@ def _copy_docs(target: Path) -> None:
 
     # Guard the flat public layout: never sweep `site/` or `internal/` into the
     # public set if a future layout puts them side by side.
-    count = _copy_tree_into(public_src, docs_target, skip=DOCS_PRESERVE | {"site", "internal"})
+    # `-internal.md` pages document private extractors for internal readers. The
+    # release build never ships them; a project generated from an internal clone
+    # without its internal docs must not carry them either.
+    exclude = () if INCLUDE_INTERNAL_DOCS else (INTERNAL_PAGE_GLOB,)
+    count = _copy_tree_into(public_src, docs_target, skip=DOCS_PRESERVE | {"site", "internal"}, exclude=exclude)
     print(f"[earthdaily-agriculture] Copied {count} doc file(s) from {public_src} -> docs/")
+    if exclude:
+        n_skipped = sum(1 for _ in public_src.rglob(INTERNAL_PAGE_GLOB))
+        if n_skipped:
+            print(f"[earthdaily-agriculture] Skipped {n_skipped} internal page(s) ({INTERNAL_PAGE_GLOB}).")
 
     internal_src = repo_root / INTERNAL_DOCS_SUBDIR
     if not internal_src.is_dir():

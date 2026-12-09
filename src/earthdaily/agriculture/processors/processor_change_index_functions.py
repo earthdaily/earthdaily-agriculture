@@ -25,7 +25,6 @@ from earthdaily.agriculture.core.api_utils import (
 from earthdaily.agriculture.core.base_extractor import BaseExtractor, cache_single_entity, requires_token
 from earthdaily.agriculture.core.choices import MergeMode
 from earthdaily.agriculture.core.geometry import validate_wkt
-from earthdaily.agriculture.core.identity import EDAuthenticator
 from earthdaily.agriculture.core.results import BulkResult
 
 ChangeIndexMapType = Literal["NDVI", "EVI", "CVI", "GNDVI", "NDWI"]
@@ -83,6 +82,10 @@ class ChangeIndexExtractor(BaseExtractor):
         - min_period_previous must be strictly less than max_period_previous.
     """
 
+    #: Identity Server (Geosys) token only: changeindexv1 was left out of the 2026-12-07
+    #: Auth0 deployment (ITPROD-3773). Set True once it accepts Auth0 (see core/auth.py).
+    AUTH0_SUPPORTED = False
+
     def __init__(self, bearer_token, token_expiration, config, workflow_ref=None):
         super().__init__(bearer_token, token_expiration, config, workflow_ref)
 
@@ -91,11 +94,6 @@ class ChangeIndexExtractor(BaseExtractor):
 
         self.logger.debug(f"Change Index URL configured: {self.change_index_url}")
         self.logger.info(f"🔍 ChangeIndexExtractor ready for {self.env} environment")
-
-    def get_new_token(self):
-        """Implements token refresh logic for ChangeIndexExtractor."""
-        self.logger.debug("Getting new token for ChangeIndexExtractor")
-        return EDAuthenticator.get_new_token(env=self.env)
 
     # -------------------------------------------------------------------------
     # SETUP

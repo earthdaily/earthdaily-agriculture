@@ -33,7 +33,6 @@ from earthdaily.agriculture.core.base_extractor import (
 )
 from earthdaily.agriculture.core.choices import MergeMode
 from earthdaily.agriculture.core.geometry import get_centroid_wkt, validate_wkt
-from earthdaily.agriculture.core.identity import EDAuthenticator
 from earthdaily.agriculture.core.results import SpatialBulkResult
 
 # Weather parameters the API serves; `weather_parameters` takes one, a list, or "none" (all).
@@ -112,14 +111,6 @@ class WeatherExtractor(BaseExtractor):
             self.logger.info(f"📁 Output path set to: {self.output_path}")
         if self.partial_path:
             self.logger.info(f"📦 Partial results path: {self.partial_path}")
-
-    def get_new_token(self):
-        """
-        Implements token refresh logic for WeatherExtractor.
-        Called automatically by BaseExtractor.ensure_token_valid() if token is expired.
-        """
-        self.logger.debug("Refreshing authentication token...")
-        return EDAuthenticator.get_new_token(env=self.env)
 
     @requires_token
     def setup_weather_parameters(

@@ -77,6 +77,49 @@ class TestProcessSingleEntityHistoricalScore:
         assert result["error"] is None
         assert result["data"].iloc[0]["entity_id"] == "z361x33"
 
+    @pytest.mark.parametrize(
+        ("entity_value", "setup_value", "expected"),
+        [
+            ("2016,2018,2021", None, "2016,2018,2021"),
+            (None, [2019, 2020], [2019, 2020]),
+            ("2016", [2019, 2020], "2016"),
+            (None, None, None),
+        ],
+    )
+    @patch(
+        "earthdaily.agriculture.processors.processor_score_functions.normalize_with_metadata",
+        side_effect=lambda r, df: df,
+    )
+    @patch("earthdaily.agriculture.processors.processor_score_functions.validate_wkt", side_effect=lambda x: x)
+    def test_historical_seasons_forwarded_to_api(
+        self,
+        mock_wkt,
+        mock_normalize,
+        entity_value,
+        setup_value,
+        expected,
+        configured_historical_score_extractor,
+        sample_historical_score_entity,
+        sample_historical_score_response,
+    ):
+        """Per-entity historical_seasons wins over the setup-level value; both reach the API call."""
+        extractor = configured_historical_score_extractor
+        extractor.historical_score_params["historical_seasons"] = setup_value
+        row = dict(sample_historical_score_entity)
+        if entity_value is not None:
+            row["historical_seasons"] = entity_value
+
+        with (
+            patch.object(extractor, "ensure_token_valid"),
+            patch.object(
+                extractor, "get_historical_score_api", return_value=sample_historical_score_response
+            ) as mock_api,
+        ):
+            extractor.process_single_entity_historical_score(row)
+
+        sent = mock_api.call_args.args[0]
+        assert sent.get("historical_seasons") == expected
+
     @patch("earthdaily.agriculture.processors.processor_score_functions.validate_wkt", side_effect=lambda x: x)
     @patch("earthdaily.agriculture.processors.processor_score_functions.retry_with_backoff_no_retry_on_400")
     def test_empty_data_returns_error(

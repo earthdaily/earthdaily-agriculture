@@ -662,7 +662,7 @@ CLAUDE_MD_HEADER = r"""# CLAUDE.md — EarthDaily Agriculture Analytics Extracti
 **Package:** `earthdaily-agriculture`
 **Import name:** `earthdaily.agriculture`
 **Purpose:** Python utilities for bulk analytics extraction from EarthDaily Agriculture APIs (vegetation indices, weather, crop detection, disease risk, etc.)
-**Python:** >= 3.10, recommended 3.12.x (3.13 supported and tested in CI)
+**Python:** >= 3.10, recommended 3.12.x (3.10–3.14 supported and tested in CI; 3.15 experimental)
 
 ## Architecture
 
@@ -826,7 +826,7 @@ steps running in parallel each have their own limit.
 |---|---|
 | `base_extractor.py` | `BaseExtractor` — token, logging, column mapping, output formatting, report generation |
 | `identity.py` | `EDAuthenticator` — OAuth2 token exchange, S3 client init |
-| `api_utils.py` | `export_results()`, `retry_with_backoff_no_retry_on_400()`, `normalize_with_metadata()`, `filter_entities()`, `filter_timeseries_kpi()` |
+| `api_utils.py` | `export_results()`, `retry_with_backoff_no_retry_on_400()`, `normalize_with_metadata()`, `filter_entities()`, `filter_timeseries_kpi()`, `coerce_numeric_columns()` |
 | `geometry.py` | `validate_wkt()`, centroid extraction, geodataframe loading |
 | `urls.py` | `agro_urls` dict with `preprod`/`prod` endpoints |
 | `logging_setup.py` | loguru configuration with rotation/retention |
@@ -894,7 +894,10 @@ earthdaily-agriculture-internal/
 
 `inputs/`, `results/`, `partials/`, and `logs/` live at **project root** (not inside `src/`).
 `setup_environment()` in `core/functions_enhanced.py` resolves the project root by finding `pyproject.toml`
-and creates these directories there. All paths stored in `config` are absolute.
+and creates these directories there. All paths stored in `config` are absolute. The checkout holding
+the package counts only when the working directory is inside it (`notebook_setup.find_project_root`,
+shared with `init()`), so a generated client project keeps its own workspace on any kernel; pass
+`project_root=` to `init()` / `WorkflowManager` to name it explicitly.
 
 ### Import Examples
 

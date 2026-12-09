@@ -85,10 +85,25 @@ class TestGetDiseaseData:
 
     @patch("earthdaily.agriculture.processors.processor_disease_risk_functions.validate_wkt", side_effect=lambda x: x)
     @patch("earthdaily.agriculture.processors.processor_disease_risk_functions.requests.post")
-    def test_payload_contains_id_and_geometry(
+    def test_payload_is_geometry_only_by_default(
         self, mock_post, mock_wkt, configured_disease_extractor, sample_disease_entity
     ):
-        """Request body should include the entity id and geometry."""
+        """Without publish_af the id is not sent: CropRisk 400s on an id that is not a SeasonField."""
+        mock_response = MagicMock()
+        mock_response.json.return_value = []
+        mock_response.raise_for_status.return_value = None
+        mock_post.return_value = mock_response
+
+        with patch.object(configured_disease_extractor, "ensure_token_valid"):
+            configured_disease_extractor.get_disease_data(sample_disease_entity)
+
+        assert mock_post.call_args.kwargs["json"] == {"geometry": DISEASE_WKT}
+
+    @patch("earthdaily.agriculture.processors.processor_disease_risk_functions.validate_wkt", side_effect=lambda x: x)
+    @patch("earthdaily.agriculture.processors.processor_disease_risk_functions.requests.post")
+    def test_publish_af_sends_the_id(self, mock_post, mock_wkt, configured_disease_extractor, sample_disease_entity):
+        """With publish_af=True the entity id (a platform SeasonField id) goes in the body."""
+        configured_disease_extractor.disease_params["publish_af"] = True
         mock_response = MagicMock()
         mock_response.json.return_value = []
         mock_response.raise_for_status.return_value = None

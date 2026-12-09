@@ -22,7 +22,6 @@ from earthdaily.agriculture.core.api_utils import (
 from earthdaily.agriculture.core.base_extractor import BaseExtractor, cache_single_entity, requires_token
 from earthdaily.agriculture.core.choices import MergeMode
 from earthdaily.agriculture.core.geometry import validate_wkt
-from earthdaily.agriculture.core.identity import EDAuthenticator
 from earthdaily.agriculture.core.results import BulkResult
 
 # Allowed values: one list each, read by the validator (BaseExtractor._check_choice)
@@ -53,7 +52,7 @@ class BaresoilExtractor(BaseExtractor):
 
     Documentation: https://docs.earthdaily.com/agro/library/baresoil/?utm_source=github&utm_medium=repo&utm_campaign=earthdaily-agriculture&utm_content=docstring
     Notebook: https://github.com/earthdaily/Examples-and-showcases/blob/main/agriculture/EDAgriculture_baresoil.ipynb
-    OpenAPI: https://avuqeoz2lrpi2s5qovww5k4vca0itlyy.lambda-url.us-east-1.on.aws/v1/openapi.json
+    OpenAPI: https://baresoil.aws.geosys.com/v1/openapi.json
     Operation: POST /launch
 
     Args (setup_baresoil_parameters):
@@ -74,6 +73,11 @@ class BaresoilExtractor(BaseExtractor):
         period_length
     """
 
+    #: Accepts the Auth0 token on prod since the 2026-12-07 deployment (ITPROD-3773; an
+    #: EarthDaily API token of an account linked to Geosys passes auth). Preprod stays on
+    #: Geosys until its Auth0 token is linked (config.urls.auth0_linked_envs).
+    AUTH0_SUPPORTED = True
+
     def __init__(self, bearer_token, token_expiration, config, workflow_ref=None):
         #  Initialize BaseExtractor first (sets env, paths, logger, credentials, etc.)
         super().__init__(bearer_token, token_expiration, config, workflow_ref)
@@ -85,14 +89,6 @@ class BaresoilExtractor(BaseExtractor):
 
         self.logger.debug(f"Baresoil URL configured: {self.baresoil_url}")
         self.logger.info(f"🌾 BaresoilExtractor ready for {self.env} environment")
-
-    def get_new_token(self):
-        """
-        Implements token refresh logic for BaresoilExtractor.
-        Called automatically by BaseExtractor.ensure_token_valid() if token is expired.
-        """
-        self.logger.debug("Getting new token for BaresoilExtractor")
-        return EDAuthenticator.get_new_token(env=self.env)
 
     def setup_baresoil_parameters(
         self,

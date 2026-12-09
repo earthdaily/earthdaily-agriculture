@@ -14,6 +14,7 @@ from tqdm import tqdm
 # Internal Project Utilities
 from earthdaily.agriculture.config.urls import agro_urls
 from earthdaily.agriculture.core.api_utils import (
+    coerce_numeric_columns,
     export_results,
     filter_entities,
     filter_timeseries_kpi,
@@ -26,7 +27,6 @@ from earthdaily.agriculture.core.api_utils import (
 from earthdaily.agriculture.core.base_extractor import BaseExtractor, cache_single_entity, requires_token
 from earthdaily.agriculture.core.choices import ExtractionMode, MergeMode, register_case_insensitive
 from earthdaily.agriculture.core.geometry import validate_wkt
-from earthdaily.agriculture.core.identity import EDAuthenticator
 from earthdaily.agriculture.core.results import BulkResult
 
 # Allowed values: one list each, read by the validator (BaseExtractor._check_choice)
@@ -43,6 +43,9 @@ MrtsSensor = Literal["Sentinel_2", "Landsat_8", "Landsat_9", "HJ2B_CCD4", "GAOFE
 MrtsSmoothingMethod = Literal["Whittaker", "SavitzkyGolay", "None"]
 MrtsAggregation = Literal["average", "median", "max", "min", "accumulation", "std"]
 MrtsMask = Literal["Native", "ACM", "Auto", "ML", "MLCirrus"]
+
+# MRTS output columns that must be float64 (see format_mrts_json).
+MRTS_NUMERIC_COLUMNS = ("raw_value", "smoothed_value", "coveragePercent")
 register_case_insensitive(MrtsMask)
 MrtsMode = Literal["full", "raw"]
 
@@ -122,21 +125,6 @@ class VegationTsExtractor(BaseExtractor):
             self.logger.info(f"📁 Output path set to: {self.output_path}")
         if self.partial_path:
             self.logger.info(f"📦 Partial results path: {self.partial_path}")
-
-    def get_new_token(self):
-        """
-        Implements token refresh logic for VegationTsExtractor.
-        Called automatically by BaseExtractor.ensure_token_valid() if token is expired.
-        """
-        self.logger.info("🔑 Refreshing API token for VegationTsExtractor...")
-        try:
-            new_token, exp_time = EDAuthenticator.get_new_token(env=self.env)
-            self.logger.info("✅ Token refreshed successfully")
-            self.logger.debug(f"New token expires at: {datetime.fromtimestamp(exp_time)}")
-            return new_token, exp_time
-        except Exception as e:
-            self.logger.error(f"Failed to refresh token: {str(e)}")
-            raise
 
     def setup_vegetation_ts_parameters(
         self,
@@ -1342,14 +1330,6 @@ class MRTSExtractor(BaseExtractor):
         if self.partial_path:
             self.logger.info(f"📦 Partial results path: {self.partial_path}")
 
-    def get_new_token(self):
-        """
-        Implements token refresh logic for cropidExtractor.
-        Called automatically by BaseExtractor.ensure_token_valid() if token is expired.
-        """
-        self.logger.debug("Getting new token for cropidExtractor")
-        return EDAuthenticator.get_new_token(env=self.env)
-
     def setup_mrts_parameters(
         self,
         start_date="2025-05-01",
@@ -1875,6 +1855,14 @@ class MRTSExtractor(BaseExtractor):
                         "smoothed_value",
                     ]
                 )
+
+        # The API sometimes sends the string "NaN" in `value` / `coveragePercent` next to numbers,
+        # and a missing series above is filled with None: both leave an object column that
+        # parquet rejects. Force the numeric columns to float64, NaN where missing or unparseable.
+        numeric_cols = [c for c in MRTS_NUMERIC_COLUMNS if c in df.columns]
+        df = coerce_numeric_columns(df, columns=numeric_cols)
+        for col in numeric_cols:
+            df[col] = df[col].astype("float64")
 
         # Add entity_id if provided
         if self._is_entity_provided(entity_data) and self.has_entity_field(entity_data, "id"):

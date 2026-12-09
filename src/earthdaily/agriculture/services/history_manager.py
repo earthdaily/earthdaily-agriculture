@@ -59,7 +59,6 @@ import requests
 
 from earthdaily.agriculture.config.urls import agro_urls
 from earthdaily.agriculture.core.base_extractor import BaseExtractor, requires_token
-from earthdaily.agriculture.core.identity import EDAuthenticator
 
 # ---------------------------------------------------------------------------
 # Typed envelope (data stays opaque; this types only the surrounding fields)
@@ -270,11 +269,6 @@ class HistoryManager(BaseExtractor):
         self._external_id_cache[user_id] = external
         self.logger.debug(f"Resolved user id {user_id} -> externalIds.id {external}")
         return external
-
-    def get_new_token(self):
-        """Refresh token using EDAuthenticator."""
-        self.logger.debug("Refreshing token for HistoryManager")
-        return EDAuthenticator.get_new_token(env=self.env)
 
     # =====================================================================
     # Raw passthroughs — 1:1 with the OpenAPI endpoints

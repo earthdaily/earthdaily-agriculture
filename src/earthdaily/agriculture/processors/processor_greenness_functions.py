@@ -12,7 +12,7 @@ import requests
 from tqdm import tqdm
 
 # Internal Project Utilities
-from earthdaily.agriculture.config.urls import agro_urls
+from earthdaily.agriculture.config.urls import agro_urls, processor_api_versions
 from earthdaily.agriculture.core.api_utils import (
     export_results,
     filter_entities,
@@ -23,10 +23,33 @@ from earthdaily.agriculture.core.api_utils import (
 from earthdaily.agriculture.core.base_extractor import BaseExtractor, cache_single_entity, requires_token
 from earthdaily.agriculture.core.choices import DataSource, MergeMode
 from earthdaily.agriculture.core.geometry import validate_wkt
-from earthdaily.agriculture.core.identity import EDAuthenticator
 from earthdaily.agriculture.core.results import BulkResult
 
 available_crops = {"CORN", "SECOND CORN", "SOYBEANS", "SUGARCANE", "COTTON", "OTHERS"}
+
+# Route and query-parameter names per API generation (processor_api_versions["greenness"]).
+# v1.2.1 has no compatibility route: the legacy route answers 404.
+_ROUTE_FOR_API = {"legacy": "/greenness-detection", "v1": "/v1/launch"}
+_PARAM_NAMES = {
+    "legacy": {
+        "season_duration": "season_duration",
+        "season_start_day": "season_start_day",
+        "season_start_month": "season_start_month",
+        "year": "year",
+        "sowing_date": "sowing_date",
+        "crop": "crop",
+        "data_source": "data_source",
+    },
+    "v1": {
+        "season_duration": "seasonDuration",
+        "season_start_day": "seasonStartDay",
+        "season_start_month": "seasonStartMonth",
+        "year": "year",
+        "sowing_date": "sowingDate",
+        "crop": "crop",
+        "data_source": "dataSource",
+    },
+}
 
 
 def require_greenness_params(func):
@@ -52,8 +75,8 @@ class GreennessExtractor(BaseExtractor):
 
     Documentation: https://docs.earthdaily.com/agro/library/greenness/?utm_source=github&utm_medium=repo&utm_campaign=earthdaily-agriculture&utm_content=docstring
     Notebook: https://github.com/earthdaily/Examples-and-showcases/blob/main/agriculture/EDAgriculture_greenness.ipynb
-    OpenAPI: https://zn6hzsqoyoe3qgaoau4ssgpq440vtmpa.lambda-url.us-east-1.on.aws/openapi.json
-    Operation: POST /greenness-detection
+    OpenAPI: https://greenness-detection-processor.aws.geosys.com/v1/openapi.json
+    Operation: POST /launch
 
     Args (setup_greenness_parameters):
         season_duration (int): Season length in days. Default: 120
@@ -71,6 +94,11 @@ class GreennessExtractor(BaseExtractor):
         entity_id, greenness_date, status, greenness_score, score, potential_score, label, date
     """
 
+    #: Accepts the Auth0 token on prod since the 2026-12-07 deployment (ITPROD-3773; an
+    #: EarthDaily API token of an account linked to Geosys passes auth). Preprod stays on
+    #: Geosys until its Auth0 token is linked (config.urls.auth0_linked_envs).
+    AUTH0_SUPPORTED = True
+
     def __init__(self, bearer_token, token_expiration, config, workflow_ref=None):
         # Initialize BaseExtractor first (sets env, paths, logger, credentials, etc.)
         super().__init__(bearer_token, token_expiration, config, workflow_ref)
@@ -79,17 +107,10 @@ class GreennessExtractor(BaseExtractor):
 
         # Get resource URL
         self.greenness_url = agro_urls["greenness_urls"][self.env]
+        self.greenness_api = processor_api_versions["greenness"][self.env]
 
-        self.logger.debug(f"Greenness URL configured: {self.greenness_url}")
+        self.logger.debug(f"Greenness URL configured: {self.greenness_url} (API {self.greenness_api})")
         self.logger.info(f"GreennessExtractor ready for {self.env} environment")
-
-    def get_new_token(self):
-        """
-        Implements token refresh logic for GreennessExtractor.
-        Called automatically by BaseExtractor.ensure_token_valid() if token is expired.
-        """
-        self.logger.debug("Getting new token for GreennessExtractor")
-        return EDAuthenticator.get_new_token(env=self.env)
 
     @staticmethod
     def validate_crop(crop: str, available_crops: set):
@@ -261,14 +282,15 @@ class GreennessExtractor(BaseExtractor):
             log.error(f"Crop validation failed for entity {entity_id}: {e}")
             raise
 
-        # Step 2: API URL construction
-        url = f"{self.greenness_url}/greenness-detection"
+        # Step 2: API URL construction — route and parameter names follow the env's API generation
+        api = getattr(self, "greenness_api", None) or processor_api_versions["greenness"][self.env]
+        url = f"{self.greenness_url}{_ROUTE_FOR_API[api]}"
 
         # Use sowing_date from entity_data if available, otherwise from params
         sowing_date = self.get_entity_value(entity_data, "sowing_date", params["sowing_date"])
 
         # --- Query params ---
-        query_params = {
+        values = {
             "season_duration": params["season_duration"],
             "season_start_day": params["season_start_day"],
             "season_start_month": params["season_start_month"],
@@ -277,6 +299,8 @@ class GreennessExtractor(BaseExtractor):
             "crop": crop,
             "data_source": params["data_source"],
         }
+        names = _PARAM_NAMES[api]
+        query_params = {names[key]: value for key, value in values.items()}
 
         log.debug(f"API URL: {url} with params: {query_params}")
 

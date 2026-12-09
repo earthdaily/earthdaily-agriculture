@@ -14,18 +14,16 @@ from datetime import datetime
 import pandas as pd
 from loguru import logger
 
+from earthdaily.agriculture.core.api_utils import coerce_numeric_columns
+
 
 def _sanitize_for_parquet(df: pd.DataFrame) -> pd.DataFrame:
-    """Coerce object columns with numeric-like data so parquet doesn't choke on string 'NaN'."""
-    df = df.copy()
-    for col in df.columns:
-        if df[col].dtype == object:
-            converted = pd.to_numeric(df[col], errors="coerce")
-            original_non_null = df[col].notna().sum()
-            converted_non_null = converted.notna().sum()
-            if original_non_null > 0 and converted_non_null / original_non_null > 0.5:
-                df[col] = converted
-    return df
+    """Coerce object columns with numeric-like data so parquet doesn't choke on string 'NaN'.
+
+    Delegates to :func:`~earthdaily.agriculture.core.api_utils.coerce_numeric_columns`
+    (auto mode), the single implementation shared with the extractor export path.
+    """
+    return coerce_numeric_columns(df)
 
 
 def export_dataframe(

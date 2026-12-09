@@ -984,14 +984,16 @@ def reproject_geometry(geometry: "BaseGeometry", source_epsg: Union[int, str], t
     Returns:
         The reprojected geometry, or the original when source == target.
     """
+    import shapely
     from pyproj import Transformer
-    from shapely.ops import transform as shapely_transform
 
     if str(source_epsg).lstrip("EPSG:").strip() == str(target_epsg):
         return geometry
 
     transformer = Transformer.from_crs(f"EPSG:{source_epsg}", f"EPSG:{target_epsg}", always_xy=True)
-    return shapely_transform(transformer.transform, geometry)
+    # shapely.transform with interleaved=False takes pyproj's transform(x, y[, z]) as is;
+    # shapely.ops.transform is deprecated since shapely 2.2.
+    return shapely.transform(geometry, transformer.transform, include_z=None, interleaved=False)
 
 
 def close_wkt_rings(wkt_string: str) -> str:

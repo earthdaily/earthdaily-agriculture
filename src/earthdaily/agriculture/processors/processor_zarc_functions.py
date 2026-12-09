@@ -12,7 +12,7 @@ import requests
 from tqdm import tqdm
 
 # Internal Project Utilities
-from earthdaily.agriculture.config.urls import agro_urls
+from earthdaily.agriculture.config.urls import agro_urls, processor_api_versions
 from earthdaily.agriculture.core.api_utils import (
     export_results,
     filter_entities,
@@ -24,6 +24,24 @@ from earthdaily.agriculture.core.base_extractor import BaseExtractor, cache_sing
 from earthdaily.agriculture.core.choices import MergeMode
 from earthdaily.agriculture.core.geometry import validate_wkt
 from earthdaily.agriculture.core.results import BulkResult
+
+# Route and query-parameter names per API generation (processor_api_versions["zarc"]).
+# v1.2.0 has no compatibility route: the legacy route answers 404.
+_ROUTE_FOR_API = {"legacy": "/zarc", "v1": "/v1/launch"}
+_PARAM_NAMES = {
+    "legacy": {
+        "emergence_date": "date_emergence",
+        "nb_days_sowing_emergence": "nb_days_sowing_emergence",
+        "soil_type": "soil_type",
+        "cycle": "cycle",
+    },
+    "v1": {
+        "emergence_date": "emergenceDate",
+        "nb_days_sowing_emergence": "numberDaysBetweenSowingEmergence",
+        "soil_type": "soilType",
+        "cycle": "cycle",
+    },
+}
 
 # Decorator to ensure token validity before API calls
 
@@ -49,8 +67,8 @@ class ZARCExtractor(BaseExtractor):
 
     Documentation: https://docs.earthdaily.com/agro/library/ZARC/?utm_source=github&utm_medium=repo&utm_campaign=earthdaily-agriculture&utm_content=docstring
     Notebook: https://github.com/earthdaily/Examples-and-showcases/blob/main/agriculture/EDAgriculture_ZARC.ipynb
-    OpenAPI: https://zvjihjkwfwohudwcnbhjbpsudq0jhszp.lambda-url.us-east-1.on.aws/openapi.json
-    Operation: POST /zarc
+    OpenAPI: https://zarc.aws.geosys.com/v1/openapi.json
+    Operation: POST /launch
 
     Args (setup_zarc_parameters):
         crop (str): Crop type code. Default: 'OTHERS'
@@ -67,10 +85,16 @@ class ZARCExtractor(BaseExtractor):
         entity_id, emergence_date, sowing_date, zarc_start_date, zarc_end_date, status
     """
 
+    #: Accepts the Auth0 token on prod since the 2026-12-07 deployment (ITPROD-3773; an
+    #: EarthDaily API token of an account linked to Geosys passes auth). Preprod stays on
+    #: Geosys until its Auth0 token is linked (config.urls.auth0_linked_envs).
+    AUTH0_SUPPORTED = True
+
     def __init__(self, bearer_token, token_expiration, config, workflow_ref: Optional[str] = None):
         super().__init__(bearer_token, token_expiration, config, workflow_ref)
         self.env = getattr(self, "env", "prod")  # default prod if not set
         self.zarc_url = agro_urls["zarc_url"][self.env]
+        self.zarc_api = processor_api_versions["zarc"][self.env]
         self.zarc_params: Optional[Dict[str, Any]] = None
 
     def setup_zarc_parameters(
@@ -240,13 +264,21 @@ class ZARCExtractor(BaseExtractor):
             f"Entity {entity_id} - Crop: {crop}, Emergence: {emergence_date}, Days: {nb_days}, Soil: {soil_type}, Cycle: {cycle}"
         )
 
-        # Build querystring
+        # Build querystring — route and parameter names follow the env's API generation.
+        # soil_type and cycle are QUERY parameters in both generations: the body only takes
+        # id + geometry, so before 2026-12 they were sent in the body and silently ignored.
+        api = getattr(self, "zarc_api", None) or processor_api_versions["zarc"][self.env]
+        names = _PARAM_NAMES[api]
         query_params = [
             f"crop={crop}",
-            f"date_emergence={emergence_date}",
-            f"nb_days_sowing_emergence={nb_days}",
+            f"{names['emergence_date']}={emergence_date}",
+            f"{names['nb_days_sowing_emergence']}={nb_days}",
         ]
-        full_url = f"{self.zarc_url}/zarc?{'&'.join(query_params)}"
+        if soil_type is not None and soil_type != "":
+            query_params.append(f"{names['soil_type']}={soil_type}")
+        if cycle is not None and cycle != "":
+            query_params.append(f"{names['cycle']}={cycle}")
+        full_url = f"{self.zarc_url}{_ROUTE_FOR_API[api]}?{'&'.join(query_params)}"
 
         log.debug(f"API URL: {full_url}")
 
@@ -259,11 +291,9 @@ class ZARCExtractor(BaseExtractor):
         payload = {
             "id": entity_id,
             "geometry": geometry,
-            "soil_type": soil_type,
-            "cycle": cycle,
         }
 
-        log.debug(f"Payload: id={entity_id}, soil_type={soil_type}, cycle={cycle}")
+        log.debug(f"Payload: id={entity_id}; soil_type={soil_type}, cycle={cycle} sent as query params")
 
         # Request data
         log.info(f"Requesting ZARC data for entity {entity_id}")

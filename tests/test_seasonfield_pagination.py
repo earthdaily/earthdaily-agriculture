@@ -101,7 +101,7 @@ class TestGetSeasonfieldListPagination:
     def test_offset_ignored_by_api_raises_instead_of_looping(self, mock_get, _sleep):
         mock_get.side_effect = [_ok(_rows("a", "b")), _ok(_rows("a", "b"))]
 
-        with pytest.raises(RuntimeError, match="pagination not honoured"):
+        with pytest.raises(RuntimeError, match="pagination not honored"):
             em.get_seasonfield_list("prod", "TOKEN", page_size=2)
 
 

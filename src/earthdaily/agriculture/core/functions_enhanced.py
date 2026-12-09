@@ -449,28 +449,21 @@ def _resolve_project_root():
     """
     Resolve the project root directory.
 
-    Walks up from this file's location to find the directory containing pyproject.toml.
-    If not found (e.g. package installed via wheel into site-packages), walks up from
-    the current working directory instead.
+    Same rule as the notebook's ``init()`` (:func:`notebook_setup.find_project_root`):
+    the source checkout holding this package, only when the working directory is inside
+    it; else the nearest ``pyproject.toml`` above the working directory; else the
+    working directory. A generated project run on a kernel that loads the package from
+    a source checkout therefore keeps its own workspace instead of the checkout's.
 
     Returns:
         str: Absolute path to the project root directory.
     """
-    # Strategy 1: walk up from this file's location
-    current = Path(__file__).resolve().parent
-    for parent in [current] + list(current.parents):
-        if (parent / "pyproject.toml").exists():
-            return str(parent)
+    from earthdaily.agriculture.notebook_setup import find_project_root
 
-    # Strategy 2: walk up from cwd (handles installed-package scenarios)
-    cwd = Path.cwd().resolve()
-    for parent in [cwd] + list(cwd.parents):
-        if (parent / "pyproject.toml").exists():
-            return str(parent)
-
-    # Fallback: use cwd
-    logger.warning(f"Could not find pyproject.toml from __file__ or cwd. Using cwd as project root: {cwd}")
-    return str(cwd)
+    root = find_project_root()
+    if not (root / "pyproject.toml").exists():
+        logger.warning(f"Could not find pyproject.toml from __file__ or cwd. Using cwd as project root: {root}")
+    return str(root)
 
 
 def setup_environment(env: str = None, project_root: str = None, storage: str = "auto"):
@@ -552,9 +545,19 @@ def setup_environment(env: str = None, project_root: str = None, storage: str = 
         if not os.getenv(f"{env_prefix}_{var}") and not os.getenv(var):
             missing_vars.append(f"{env_prefix}_{var} (or {var})")
 
-    if missing_vars:
+    # An EDS API token (the Auth0 provider) is enough on its own: the Geosys credentials
+    # are then only needed by extractors whose API does not accept Auth0 yet, and those
+    # fail at first use with a message naming them (see core/auth.py).
+    has_eds_token = bool(os.getenv(f"{env_prefix}_EDS_API_TOKEN") or os.getenv("EDS_API_TOKEN"))
+    if missing_vars and has_eds_token:
+        logger.warning(
+            f"⚠️ No Geosys credentials for {env_value} ({', '.join(missing_vars)}): running on the EDS API "
+            "token (Auth0) only. Extractors whose API does not accept Auth0 yet (the processors, "
+            "LocationBasedBorder) will need them."
+        )
+    elif missing_vars:
         logger.error(f"❌ Missing environment variables for {env_value}: {', '.join(missing_vars)}")
-        logger.error("Please check your .env file")
+        logger.error(f"Please check your .env file: set {env_prefix}_EDS_API_TOKEN, or the Geosys credentials above")
         raise ValueError("Missing required environment variables")
 
     logger.success("✅ Environment variables loaded successfully")

@@ -38,6 +38,22 @@ from earthdaily.agriculture.processors.processor_score_functions import (
 )
 from earthdaily.agriculture.services.user_management import UserManager
 
+#: Variables that switch the identity provider (core/auth.py). CI has no .env, so none
+#: are set there; locally, setup_environment() loads src/.env into os.environ and a real
+#: EDS token would make extractors resolve to Auth0 and attempt real exchanges.
+_AUTH_ENV_VARS = ("EDS_API_TOKEN", "PROD_EDS_API_TOKEN", "PREPROD_EDS_API_TOKEN", "EDAGRO_AUTH_PROVIDER")
+
+
+@pytest.fixture(autouse=True)
+def _isolate_identity_provider_env(monkeypatch):
+    """Every test starts with no EDS token and no provider override, as in CI.
+
+    Tests that need them set them with ``monkeypatch.setenv``.
+    """
+    for name in _AUTH_ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+
+
 # StandingCrop and Covercrop are private (non-public) modules. Guard the imports
 # so this same conftest works in both the full private tree and the stripped
 # public subset (where these modules are absent). Their fixtures below are only
@@ -145,6 +161,7 @@ def greenness_extractor(mock_logger):
     # Attributes set by GreennessExtractor.__init__
     ext.greenness_params = None
     ext.greenness_url = FAKE_GREENNESS_URL
+    ext.greenness_api = "legacy"  # pinned: v1 is tested explicitly in test_processor_api_versions.py
 
     return ext
 
@@ -1893,6 +1910,7 @@ def harvest_extractor(mock_logger):
     # Attributes set by HarvestExtractor.__init__
     ext.harvest_params = None
     ext.harvest_url = FAKE_HARVEST_URL
+    ext.harvest_api = "legacy"  # pinned: request-shape tests below assert the legacy route; v1 is tested explicitly
 
     return ext
 

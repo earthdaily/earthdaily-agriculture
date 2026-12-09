@@ -9,6 +9,7 @@ import pandas as pd
 import requests
 from tqdm import tqdm
 
+from earthdaily.agriculture.core.auth import is_wrapped_auth_failure
 from earthdaily.agriculture.core.rate_limit import current_limiter, take_turn
 
 # Supported result-export formats. Errors are always written as CSV (tiny,
@@ -35,6 +36,86 @@ def resolve_export_format(export_format=None):
         )
         fmt = "csv"
     return fmt
+
+
+# Text an API uses for "no number here"; counted as numeric by coerce_numeric_columns.
+_MISSING_MARKERS = frozenset({"nan", "null", "none", "", "n/a", "na"})
+
+
+def _is_id_or_date_column(name) -> bool:
+    """Identifier / date columns: never coerced by ``coerce_numeric_columns`` auto-detection."""
+    n = str(name).lower()
+    return n == "id" or n.endswith(("_id", "_date", "_utc")) or n.startswith("date")
+
+
+def coerce_numeric_columns(df, columns=None, threshold=0.5, *, mixed_only=False):
+    """Make numeric columns numeric, so text like ``"NaN"`` next to numbers can't break exports.
+
+    Some APIs return the string ``"NaN"`` (or other text) in a field that is otherwise a
+    number. The column then has dtype ``object`` with mixed ``float`` and ``str`` values,
+    and ``DataFrame.to_parquet`` fails (``ArrowInvalid: Could not convert 'NaN' with type
+    str``). CSV hides the problem; parquet does not.
+
+    Args:
+        df (pd.DataFrame): Input frame. Not modified; a copy is returned when anything changes.
+        columns (list[str], optional): Convert exactly these columns with
+            ``pd.to_numeric(errors="coerce")`` (unparseable values become NaN). Missing
+            columns are ignored. Use this where the schema is known, e.g. in a formatter.
+        threshold (float): Auto mode only (``columns=None``): convert an object/string column
+            when more than this share of its non-null values parse as numbers.
+        mixed_only (bool): Auto mode only. Also require the column to hold at least one real
+            number (not ``str``) next to text. This is the export safety net: it fixes exactly
+            the mixed columns parquet rejects and leaves all-text columns alone, so a passthrough
+            column of numeric-looking strings (``Field_No = "0799"``) keeps its text.
+
+    Auto mode never touches identifier or date columns (``id``, ``*_id``, ``date*``,
+    ``*_date``, ``*_utc``) or all-boolean columns (e.g. MRTS ``noised``).
+
+    Returns:
+        pd.DataFrame: ``df`` itself when nothing changed, otherwise a converted copy.
+    """
+    if df is None:
+        return df
+
+    out = None
+
+    def _set(col, values):
+        nonlocal out
+        if out is None:
+            out = df.copy()
+        out[col] = values
+
+    if columns is not None:
+        for col in columns:
+            if col in df.columns:
+                converted = pd.to_numeric(df[col], errors="coerce")
+                if converted.dtype != df[col].dtype or not converted.equals(df[col]):
+                    _set(col, converted)
+        return df if out is None else out
+
+    for col in df.columns:
+        series = df[col]
+        if not (pd.api.types.is_object_dtype(series) or pd.api.types.is_string_dtype(series)):
+            continue
+        if _is_id_or_date_column(col):
+            continue
+        non_null = series.dropna()
+        if non_null.empty:
+            continue
+        if non_null.map(lambda v: isinstance(v, bool)).all():
+            continue
+        if mixed_only:
+            is_number = non_null.map(lambda v: isinstance(v, (int, float)) and not isinstance(v, bool))
+            if not is_number.any() or is_number.all():
+                continue
+        converted = pd.to_numeric(series, errors="coerce")
+        # A missing-value marker ("NaN", "null", "") is a missing NUMBER, not text: it counts
+        # as numeric, or a column like [0.71, "NaN"] would fall under the threshold.
+        missing_marker = series.map(lambda v: isinstance(v, str) and v.strip().lower() in _MISSING_MARKERS)
+        numeric_like = (converted.notna() | missing_marker).sum()
+        if numeric_like / len(non_null) > threshold:
+            _set(col, converted)
+    return df if out is None else out
 
 
 def normalize_date(date_input, field_name="date"):
@@ -295,7 +376,8 @@ def retry_with_backoff_no_retry_on_400(
 ):
     """
     Retries a function call with exponential backoff and jitter.
-    Skips retry if a 400-series client error is returned — except 429.
+    Skips retry if a 400-series client error is returned — except 429 — and on a 5xx
+    whose body says "Not Authorized" (a 401 the server wrapped in a 500).
 
     429 (Too Many Requests) is the server asking the caller to slow down, not a
     bad request: it is retried, waiting the ``Retry-After`` header when the server
@@ -348,6 +430,13 @@ def retry_with_backoff_no_retry_on_400(
                 if body:
                     print(f"   Response body: {body}")
                 raise ValueError(f"HTTP {status_code}: {http_err}{f' | {body}' if body else ''}")
+            elif is_wrapped_auth_failure(http_err.response):
+                # A 401 the server wrapped in a 500 (Harvest, ZARC, Greenness answer
+                # `500 "401: Not Authorized"`): retrying with the same token cannot
+                # succeed, and used to cost ~30 s of backoff per entity.
+                body = http_err.response.text[:500]
+                print(f"❌ HTTP {status_code} wrapping an authorization failure (non-retriable): {http_err}")
+                raise ValueError(f"HTTP {status_code} (authorization failure): {http_err} | {body}")
             else:
                 last_throttled = http_err if status_code == 429 else None
                 retry_after = _retry_after_seconds(http_err.response)
@@ -444,7 +533,10 @@ def export_results(results_df, errors, output_path, prefix="coverage", partial=F
     results_path = join_path(output_path, f"{prefix}_results_{timestamp}_{suffix}.{ext}")
     if ext == "parquet":
         try:
-            results_df.to_parquet(results_path, index=False, storage_options=storage_options)
+            # Safety net: a numeric column carrying API text ("NaN") next to numbers is
+            # rejected by pyarrow. Only such mixed columns are converted; CSV is untouched.
+            parquet_df = coerce_numeric_columns(results_df, mixed_only=True)
+            parquet_df.to_parquet(results_path, index=False, storage_options=storage_options)
         except ImportError as exc:
             raise ImportError(
                 "Parquet export requires 'pyarrow'. Install it (`pip install pyarrow`) "
@@ -575,6 +667,29 @@ def parse_matching_seasons(value):
             "or a comma-separated string (e.g. '2020,2022,2024'), not an N-year lookback."
         )
     return set(validated)
+
+
+def seasons_outside_window(seasons, target_year, nb_years=5):
+    """
+    Return the matching-season years a fixed ``year - nb_years .. year - 1`` window cannot cover.
+
+    The HISTORICAL Emergence and Harvest APIs always return the ``nb_years`` seasons before
+    ``target_year``; a matching season outside that window has no column to keep, so it is
+    dropped. Callers use this to warn instead of dropping silently.
+
+    Args:
+        seasons (set[int] | None): Output of :func:`parse_matching_seasons`.
+        target_year (int | None): The request's ``year``. None means no year can be mapped.
+        nb_years (int): Window length. Default: 5.
+
+    Returns:
+        list[int]: Sorted out-of-window years (empty when ``seasons`` is None or empty).
+    """
+    if not seasons:
+        return []
+    if target_year is None:
+        return sorted(seasons)
+    return sorted(y for y in seasons if not target_year - nb_years <= y <= target_year - 1)
 
 
 def _month_day(date_str):

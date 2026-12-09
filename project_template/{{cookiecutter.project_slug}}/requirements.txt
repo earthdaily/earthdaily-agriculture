@@ -1,8 +1,8 @@
 # ============================================================================
 # {{ cookiecutter.project_name }} — Requirements
 # ============================================================================
-# Python version: 3.10–3.13 (recommended {{ cookiecutter.python_version }}.x; 3.13 supported
-#   and tested in CI). 3.14 is untested — the wheel may install but nothing verifies it.
+# Python version: 3.10–3.14 (recommended {{ cookiecutter.python_version }}.x; all tested
+#   in CI). 3.15 is not supported yet.
 # Install with: pip install -r requirements.txt
 # ============================================================================
 

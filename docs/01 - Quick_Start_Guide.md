@@ -24,7 +24,7 @@ Both paths end at the same place: a notebook that authenticates against the Eart
 
 ## Prerequisites
 
-- **Python 3.10–3.13.** All four are covered by CI. 3.12.x is the recommended primary version and the one release wheels are built on.
+- **Python 3.10–3.14.** All five are covered by CI. 3.12.x is the recommended primary version and the one release wheels are built on.
 - **EarthDaily Agro credentials.** OAuth2 client ID, client secret, username, and password. If you don't have these yet, contact your EarthDaily Agro representative.
 
 ---
@@ -86,6 +86,7 @@ cd <project_slug>                # if you used A.2
 
 cp .env.template .env            # then open .env in an editor and fill in
                                  # PROD_API_CLIENT_ID, _SECRET, _USERNAME, _PASSWORD
+                                 # and, recommended, PROD_EDS_API_TOKEN
 
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
@@ -115,7 +116,11 @@ PROD_API_CLIENT_ID=<your_client_id>
 PROD_API_CLIENT_SECRET=<your_client_secret>
 PROD_API_USERNAME=<your_username>
 PROD_API_PASSWORD=<your_password>
+PROD_EDS_API_TOKEN=<your_earthdaily_api_token>   # optional, recommended
+# PREPROD_EDS_API_TOKEN=<your_preprod_token>     # tokens are environment-specific
 ```
+
+**Which credentials are used.** On prod, the package signs in with the EarthDaily API token by default, wherever the API accepts it. Generate it at [console.earthdaily.com](https://console.earthdaily.com) (account > API tokens); it is shown once, and it must belong to the EarthDaily account that holds your Agriculture access. Preprod, and the APIs that do not accept the token yet, use the `PROD_API_*` / `PREPROD_API_*` credentials; if an API refuses the token, the run switches to them once and carries on. Keep both set. Tokens are environment-specific: set `PREPROD_EDS_API_TOKEN` too if you use preprod, which keeps using the credentials until a package release switches it to the token. Without the token, everything uses those credentials, as before 2.8.0; `auth_provider="geosys"` (or `EDAGRO_AUTH_PROVIDER=geosys`) forces that even with a token.
 
 Create the workspace directories `WorkflowManager` expects (they'll be auto-created on first run, but you can pre-create them):
 
@@ -195,4 +200,4 @@ If both print without errors, the project is wired correctly.
   ```bash
   python -m earthdaily.agriculture.ai_enablement.generate_ai_context --project-target <project> --project-name "<name>" --environment <env>
   ```
-- **Python version.** 3.10 through 3.13 are all tested in CI. Anything newer is untested — if you hit an install or import error on 3.14+, drop to 3.12.x, which is what release wheels are built on.
+- **Python version.** 3.10 through 3.14 are all tested in CI. 3.15 is not supported yet — if you hit an install or import error on it, drop to 3.12.x, which is what release wheels are built on.

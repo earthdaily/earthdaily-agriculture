@@ -1,4 +1,4 @@
-"""ZarrStore — package a Dataset as zarr and append to it (local or S3).
+"""ZarrStore — package a Dataset as zarr and append to it (local or object storage).
 
 The persistence substrate for N-D cube exports. Both the harvest VI cube
 (``(time, y, x)``) and the regional cube (``(date, entity)`` × parameters) need the
@@ -12,9 +12,18 @@ builders stay thin — they assemble the Dataset and hand it to ``ZarrStore``.
 
 Design notes
 ------------
-- **Backend** — ``s3://`` targets go through ``s3fs.S3Map``; anything else is a local
-  path. ``s3fs`` / ``xarray`` are imported lazily so importing this module costs
-  nothing until you use it (install the extras with ``earthdaily-agriculture[cube]``).
+- **Backend** — the URI string goes straight to xarray/zarr (``to_zarr(uri, ...)`` /
+  ``open_zarr(uri, ...)``), which resolve ``s3://`` / ``gs://`` / ``az://`` through fsspec on
+  zarr 2.18+ and zarr 3 alike; anything else is a local path. Pass backend settings (a MinIO
+  endpoint, a profile, ...) as ``ZarrStore(uri, storage_options={...})``. ``xarray`` and the
+  fsspec backend are imported lazily so importing this module costs nothing until you use it.
+  Local stores need ``earthdaily-agriculture[cube]``; remote stores also need the backend:
+  ``[cube,s3]`` for ``s3://``, ``[cube,azure]`` for ``az://`` / ``abfs://`` (``[cube,cloud]``
+  covers both), ``gcsfs`` for ``gs://``.
+- **Absent vs broken** — :meth:`ZarrStore.open` reports a store/group as absent (``None``)
+  only when it genuinely does not exist. Any other error (credentials, network, a bad
+  ``storage_options``) raises, because ``append`` rebuilds an absent group from the new slab
+  alone: treating a read failure as "absent" would silently overwrite the history.
 - **Chunking** — chunk BOTH axes, not one: entity/space chunking is what makes
   per-entity time-series reads cheap. ``chunks="auto"`` picks a shape-aware default
   (``{date:365, entity:512}`` for a regional cube; ``{time:20, y:256, x:256}`` for a
@@ -58,24 +67,70 @@ _JOIN_DEFAULTS = {
 }
 _FALLBACK_JOIN = "outer"  # unknown shapes: preserve the historical (implicit-outer) behavior
 
+# Remote scheme -> (fsspec backend module, what to install). Checked before the first remote
+# call so a missing backend names the extra instead of failing deep inside fsspec.
+_REMOTE_BACKENDS = {
+    "s3://": ("s3fs", "earthdaily-agriculture[cube,s3]"),
+    "az://": ("adlfs", "earthdaily-agriculture[cube,azure]"),
+    "abfs://": ("adlfs", "earthdaily-agriculture[cube,azure]"),
+    "gs://": ("gcsfs", "gcsfs (alongside earthdaily-agriculture[cube])"),
+}
+
+# zarr's "nothing at this path" errors, by name: zarr 3 has GroupNotFoundError /
+# NodeNotFoundError, zarr 2 has GroupNotFoundError / PathNotFoundError. Plain ValueError is
+# deliberately NOT here — zarr 3 raises it for misuse (e.g. the old FSMap + group= clash).
+_NOT_FOUND_ERROR_NAMES = ("GroupNotFoundError", "NodeNotFoundError", "PathNotFoundError")
+
+
+def _not_found_errors() -> tuple[type[BaseException], ...]:
+    """Exceptions meaning "no store / no group here" — the only ones ``open()`` maps to None.
+
+    ``FileNotFoundError`` is a missing local store; ``KeyError`` is a group absent from the
+    consolidated metadata (both measured on zarr 3.4 + xarray 2026.9, local and S3).
+    """
+    import zarr.errors
+
+    found = tuple(getattr(zarr.errors, n) for n in _NOT_FOUND_ERROR_NAMES if hasattr(zarr.errors, n))
+    return (FileNotFoundError, KeyError, *found)
+
 
 class ZarrStore:
-    """A zarr store on a local path or S3, with write + idempotent append."""
+    """A zarr store on a local path or object storage, with write + idempotent append.
 
-    def __init__(self, uri: str):
+    ``storage_options`` is passed to fsspec for remote URIs (e.g.
+    ``{"client_kwargs": {"endpoint_url": "http://localhost:9000"}}`` for MinIO); it is
+    ignored for local paths.
+    """
+
+    def __init__(self, uri: str, storage_options: dict | None = None):
         self.uri = str(uri)
+        self.storage_options = storage_options
 
     # -- backend ----------------------------------------------------------
     @property
     def is_remote(self) -> bool:
-        return self.uri.startswith(("s3://", "gs://", "az://", "abfs://"))
+        return self.uri.startswith(tuple(_REMOTE_BACKENDS))
 
-    def _store(self):
-        if self.uri.startswith("s3://"):
-            import s3fs
+    def _zarr_kwargs(self) -> dict:
+        """``storage_options`` for ``to_zarr`` / ``open_zarr``; empty for a local store.
 
-            return s3fs.S3Map(root=self.uri[len("s3://") :], s3=s3fs.S3FileSystem(), check=False)
-        return self.uri
+        zarr 3 rejects ``storage_options`` on a local path, so it is only sent for remote URIs.
+        """
+        if not self.is_remote:
+            return {}
+        self._require_backend()
+        return {"storage_options": dict(self.storage_options or {})}
+
+    def _require_backend(self) -> None:
+        for scheme, (module, install) in _REMOTE_BACKENDS.items():
+            if self.uri.startswith(scheme):
+                try:
+                    __import__(module)
+                except ImportError as exc:
+                    raise ImportError(
+                        f"ZarrStore {self.uri!r} needs the {module!r} backend. Install {install}."
+                    ) from exc
+                return
 
     def exists(self) -> bool:
         if self.is_remote:
@@ -83,7 +138,12 @@ class ZarrStore:
         return os.path.exists(self.uri)
 
     def open(self, group: str | None = None, *, validate=None):
-        """Open the store (or one group); None if absent, unreadable, or rejected by ``validate``.
+        """Open the store (or one group); None if absent or rejected by ``validate``.
+
+        Only a genuinely missing store or group counts as absent. Any other failure
+        (credentials, network, misconfiguration) RAISES: ``append`` rebuilds an absent group
+        from the new slab alone, so reporting a read error as "absent" would silently
+        overwrite the existing history.
 
         ``validate`` is an optional ``Callable[[Dataset], bool]``. ``to_zarr`` is not atomic, so
         a run killed mid-write (CI timeout, spot eviction, OOM) can leave a store with dims but
@@ -95,10 +155,10 @@ class ZarrStore:
         """
         import xarray as xr
 
+        kwargs = self._zarr_kwargs()
         try:
-            ds = xr.open_zarr(self._store(), group=group)
-        except Exception:
-            # zarr/s3fs raise a variety of "group not found" errors; treat as absent.
+            ds = xr.open_zarr(self.uri, group=group, **kwargs)
+        except _not_found_errors():
             return None
         if validate is not None and not validate(ds):
             return None
@@ -154,7 +214,14 @@ class ZarrStore:
         store (non-fatal; skipped with a note for remote stores, whose sidecar write
         needs the cloud-fs path — a follow-up).
         """
-        ds.to_zarr(self._store(), group=group, mode=mode, encoding=self._encoding(ds, chunks), consolidated=True)
+        ds.to_zarr(
+            self.uri,
+            group=group,
+            mode=mode,
+            encoding=self._encoding(ds, chunks),
+            consolidated=True,
+            **self._zarr_kwargs(),
+        )
         if manifest:
             self._emit_manifest(ds, manifest_prefix, manifest_metadata)
 
@@ -174,7 +241,8 @@ class ZarrStore:
         Read-modify-write: reads the existing group, concats ``ds`` along ``dim``, drops
         duplicate ``dedup_coord`` values (so re-appending the same coordinates is a no-op) and
         rewrites the group (``mode="w"``). Only ``group`` is rewritten, so sibling groups are
-        untouched. Creates the group if absent (or if ``validate`` rejects a torn one).
+        untouched. Creates the group if absent (or if ``validate`` rejects a torn one); a
+        failure to READ the existing group raises instead (see :meth:`open`).
 
         ``join`` aligns the NON-append dims. ``"auto"`` uses the shape-aware ``default_join``:
         ``"exact"`` for ``(time,y,x)`` so a shifted pinned grid RAISES instead of silently

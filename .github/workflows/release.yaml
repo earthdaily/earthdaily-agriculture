@@ -49,7 +49,7 @@ jobs:
   # Build ONCE, publish from the artifact. Both publish jobs install the exact
   # same files, so a rehearsal proves the bytes that production will ship.
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
@@ -83,7 +83,7 @@ jobs:
     # a `workflow_dispatch` from a branch has a ref_name like `main`, which is
     # unhyphenated and would therefore fall through to the PRODUCTION job below.
     if: ${{ github.ref_type == 'tag' && contains(github.ref_name, '-') }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     environment:
       name: testpypi
       url: https://test.pypi.org/p/earthdaily-agriculture
@@ -112,7 +112,7 @@ jobs:
     # See the note on publish-test: the ref_type guard is what stops a manual
     # dispatch from reaching production.
     if: ${{ github.ref_type == 'tag' && !contains(github.ref_name, '-') }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     environment:
       # Carries the required reviewer. Approving here is the last human gate
       # before an upload that can never be undone — a version can be yanked but

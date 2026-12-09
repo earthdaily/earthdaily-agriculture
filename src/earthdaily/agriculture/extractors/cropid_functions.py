@@ -22,7 +22,6 @@ from earthdaily.agriculture.core.api_utils import (
 from earthdaily.agriculture.core.base_extractor import BaseExtractor, cache_single_entity, requires_token
 from earthdaily.agriculture.core.choices import MergeMode
 from earthdaily.agriculture.core.geometry import validate_wkt
-from earthdaily.agriculture.core.identity import EDAuthenticator
 from earthdaily.agriculture.core.results import BulkResult
 
 CropIdMaskType = Literal["InSeason", "EndSeason", "PreSeason"]
@@ -96,14 +95,6 @@ class cropidExtractor(BaseExtractor):
 
         self.logger.debug(f"Crop ID URL configured: {self.cropid_url}")
         self.logger.info(f"🌾 cropidExtractor ready for {self.env} environment")
-
-    def get_new_token(self):
-        """
-        Implements token refresh logic for cropidExtractor.
-        Called automatically by BaseExtractor.ensure_token_valid() if token is expired.
-        """
-        self.logger.debug("Getting new token for cropidExtractor")
-        return EDAuthenticator.get_new_token(env=self.env)
 
     def setup_cropid_parameters(
         self,

@@ -9,7 +9,7 @@ name: {{ cookiecutter.project_slug }} daily extraction
 # smoke-test before turning on cron. See docs/14 §"Enabling Pattern A
 # on a fresh project" for the full enable checklist:
 #
-#   1. Add the API secrets (PROD_API_*) under
+#   1. Add the API secrets (PROD_API_*, and PROD_EDS_API_TOKEN if you use it) under
 #      Settings > Secrets and variables > Actions.
 #   2. Smoke-test from the Actions tab: Run workflow > limit=5.
 #   3. Add the S3 secrets and uncomment the "S3 delivery" block below.
@@ -42,6 +42,8 @@ jobs:
       PROD_API_CLIENT_SECRET: ${{ '{{' }} secrets.PROD_API_CLIENT_SECRET {{ '}}' }}
       PROD_API_USERNAME:      ${{ '{{' }} secrets.PROD_API_USERNAME {{ '}}' }}
       PROD_API_PASSWORD:      ${{ '{{' }} secrets.PROD_API_PASSWORD {{ '}}' }}
+      # Optional: empty when the secret is not set, and the run then uses the credentials above.
+      PROD_EDS_API_TOKEN:     ${{ '{{' }} secrets.PROD_EDS_API_TOKEN {{ '}}' }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6

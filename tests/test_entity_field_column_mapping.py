@@ -186,6 +186,7 @@ def zarc_extractor(mock_logger):
     ext.token_expiration = 9_999_999_999  # far future: ensure_token_valid is a no-op
     ext.workflow_ref = None
     ext.env = "preprod"
+    ext.zarc_api = "legacy"  # these tests are about column mapping; API generations: test_processor_api_versions.py
     ext.logger = mock_logger
     ext.extractor_name = "ZARCExtractor"
     ext.column_mapping = dict(BaseExtractor.DEFAULT_COLUMN_MAPPING)
