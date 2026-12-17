@@ -88,6 +88,7 @@ EXTRACTOR_REGISTRY = [
         "ChangeIndexExtractor",
         "Benchmark & Warning",
     ),
+    ("earthdaily.agriculture.processors.processor_hotspot_functions", "HotspotExtractor", "Foundational"),
     (
         "earthdaily.agriculture.extractors.location_based_border_functions",
         "LocationBasedBorderExtractor",
@@ -1403,49 +1404,50 @@ def generate_agents_md(entries: list, tracked_links: bool = False) -> str:
 # Project-level context (for cookiecutter-generated projects)
 # ---------------------------------------------------------------------------
 
-PROJECT_CLAUDE_MD_TEMPLATE = """# CLAUDE.md — {project_name}
+PROJECT_AGENTS_MD_TEMPLATE = """# AGENTS.md — {project_name}
 
-Generated EarthDaily Agriculture extraction project. Uses the local `earthdaily.agriculture` wheel from `dist/`.
+Generated EarthDaily Agriculture extraction project. {install_sentence}
+
+This file is the project guide for any AI coding assistant (Claude Code, Codex, Cursor, Copilot,
+Gemini, ...) and for people. It is generated: re-running the generator overwrites it (see
+"Upgrading" below).
 
 ## Quick context
 
 - **Environment:** `{environment}` (`prod` | `preprod`)
-- **earthdaily.agriculture version:** `{wheel_version}` — installed from `dist/earthdaily_agriculture-{wheel_version}-py3-none-any.whl`
+- **earthdaily.agriculture version:** `{wheel_version}`, {install_source}
 - **Workflow:** `configuration/workflow.yml`
 - **Custom transforms:** `app/transforms.py`
 - **Inputs:** `inputs/` • **Outputs:** `results/` • **Partials:** `partials/` • **Logs:** `logs/`
 
 ## How to work in this project
 
-1. Activate the venv (`.venv\\Scripts\\activate` on Windows, `source .venv/bin/activate` elsewhere).
-2. Drive an extraction interactively from `EDAgriculture_<project_slug>.ipynb`, or call `manager.run_workflow()` against `configuration/workflow.yml`.
-3. To refresh the wheel after upstream changes: rebuild it in the earthdaily-agriculture-internal repo with `python -m build`, copy the new `.whl` into `dist/`, then `pip install --force-reinstall dist/earthdaily_agriculture-<v>-py3-none-any.whl`.
+1. Use the project's virtual environment (`python -m venv .venv`, then `.venv\\Scripts\\activate` on
+   Windows or `source .venv/bin/activate` elsewhere) and `pip install -r requirements.txt`.
+2. Credentials: copy `.env.template` to `.env` and let the user fill it in. Never ask for
+   credentials in the chat, never read or print `.env`, never commit it.
+3. Drive an extraction interactively from `EDAgriculture_{project_slug}.ipynb`, or call
+   `manager.run_workflow()` against `configuration/workflow.yml`.
 
-## Use the `/earthdaily-agriculture` skill for extractor work
+## Extractor reference
 
-`.claude/skills/earthdaily-agriculture/SKILL.md` contains the extractor catalog, paste-ready setup snippets, the YAML step recipe, and common pitfalls. The full per-extractor reference (params, output columns, methods) sits next to it in `extractors.md`.
+`.claude/skills/earthdaily-agriculture/SKILL.md` holds the extractor catalog, paste-ready setup
+snippets, the YAML step recipe and common pitfalls;
+`.claude/skills/earthdaily-agriculture/extractors.md` has every extractor's parameters, output
+columns and methods. Claude Code loads the folder as the
+`/earthdaily-agriculture` skill; other assistants read the two files directly.
 
 ## Bundled reference docs
 
-The `docs/` folder ships with EarthDaily Agriculture's user-facing documentation. Open it when you need:
+{docs_section}
 
-| Doc | When |
-|---|---|
-| `docs/01 - Quick_Start_Guide.md` | Bootstrapping a new client project from the cookiecutter template |
-| `docs/03 - Extractor_parameters_reference.md` | All extractor setup kwargs in one place |
-| `docs/04 - Extractor_column_mapping_reference.md` | Mapping your DataFrame columns onto canonical names |
-| `docs/05 - Extractor_kpi_reference.md` | KPI filters per extractor |
-| `docs/07 - Cache_design_context.md` | When to use the extraction cache |
-| `docs/09 - Workflow_architecture.md` & `09b - Workflow_YAML_reference.md` | Multi-step workflow runner |
-| `docs/13 - Cloud_storage_principles_and_usage.md` | **S3 / cloud-storage user guide** — the three recipes and their gotchas |
-| `docs/14 - Deployment_patterns.md` | **Deployment** — Pattern A (GitHub Actions cron) vs Pattern B (Docker container) |
-| `docs/extractors/` | Per-extractor deep-dives |
+## Upgrading
 
-Showcase notebooks (also in `docs/`) — open and run: `EDAgriculture_S3_storage_Showcase.ipynb`, `EDAgriculture_KPI_Showcase.ipynb`, `EDAgriculture_viz_engine_Showcase.ipynb`, `EDAgriculture_extractor_cache_showcase.ipynb`, `EDAgriculture_Column_Mapping_Showcase.ipynb`, `EDAgriculture_Extreme_Event_Detection.ipynb`.
+{upgrade_section}
 
 ## Cloud storage in one line
 
-Per `docs/13` Principle 1 — the path string is the mode. Switch any/all of the writer paths to `s3://...` at construction time:
+Principle 1 of the cloud storage guide: the path string is the mode. Switch any/all of the writer paths to `s3://...` at construction time:
 
 ```python
 manager = WorkflowManager(
@@ -1458,14 +1460,14 @@ manager = WorkflowManager(
 
 The same works for **Azure Blob** (`az://container/...`) and GCS (`gs://bucket/...`) — the path scheme picks the backend.
 
-Prerequisites by backend (install the extra in the upstream `earthdaily.agriculture` repo):
+Prerequisites by backend:
 
-- **S3** (`s3://`): `pip install -e ".[s3]"` (pulls `s3fs` + `fsspec`); AWS credentials via the standard chain (env vars / IAM role / `AWS_ENDPOINT_URL` for MinIO).
-- **Azure** (`az://`): `pip install -e ".[azure]"` (pulls `adlfs` + `fsspec`); credentials from env, first match wins — `AZURE_STORAGE_CONNECTION_STRING` → `AZURE_STORAGE_ACCOUNT_NAME` + `AZURE_STORAGE_SAS_TOKEN` → account name + `AZURE_STORAGE_ACCOUNT_KEY` → account name alone (adlfs default chain → Managed Identity). `.[cloud]` installs both backends.
+- **S3** (`s3://`): `{extra_s3}` (pulls `s3fs` + `fsspec`); AWS credentials via the standard chain (env vars / IAM role / `AWS_ENDPOINT_URL` for MinIO).
+- **Azure** (`az://`): `{extra_azure}` (pulls `adlfs` + `fsspec`); credentials from env, first match wins — `AZURE_STORAGE_CONNECTION_STRING` → `AZURE_STORAGE_ACCOUNT_NAME` + `AZURE_STORAGE_SAS_TOKEN` → account name + `AZURE_STORAGE_ACCOUNT_KEY` → account name alone (adlfs default chain → Managed Identity). The `cloud` extra installs both backends.
 
 ## Container deploys — `EDAGRO_OUTPUT_PREFIX` + `EDAGRO_LOG_CONSOLE_ONLY`
 
-For ephemeral runtimes (Argo / ECS / Cloud Run), set two env vars and `WorkflowManager` configures itself:
+For ephemeral container runtimes (ECS, Cloud Run, Kubernetes jobs), set two env vars and `WorkflowManager` configures itself:
 
 ```bash
 export EDAGRO_OUTPUT_PREFIX=s3://my-bucket/runs/2026-01-01/<workflow>   # or az://container/runs/...
@@ -1477,24 +1479,157 @@ export EDAGRO_LOG_CONSOLE_ONLY=1
 
 Equivalent code kwargs: `WorkflowManager(..., output_result_dir=..., partial_result_dir=..., cache_dir=..., log_to_console_only=True)`. Explicit path kwargs win over `EDAGRO_OUTPUT_PREFIX`; for console-only logging, either the kwarg or `EDAGRO_LOG_CONSOLE_ONLY=1` turns it on.
 
-See `docs/14 - Deployment_patterns.md` for the full Pattern A (GH Actions cron) vs Pattern B (Docker container) decision guide.
+{deployment_pointer}
 
 ## Don'ts
 
-- Don't commit `.env` (credentials).
-- Don't commit `dist/*.whl` to a public repo.
-- Don't run extractions without a `column_mapping` if your DataFrame uses non-canonical column names — see the `/earthdaily-agriculture` skill for examples.
+- Don't commit `.env` (credentials), don't print it and don't ask the user to paste credentials in a chat.
+{wheel_dont}- Don't run extractions without a `column_mapping` if your DataFrame uses non-canonical column names — see the `/earthdaily-agriculture` skill for examples.
 """
+
+
+PROJECT_CLAUDE_MD_TEMPLATE = """# CLAUDE.md — {project_name}
+
+@AGENTS.md
+
+`AGENTS.md` (imported above) is the project guide, shared with every other AI assistant. Claude
+Code also loads `.claude/skills/earthdaily-agriculture/` as the `/earthdaily-agriculture` skill.
+Both files are generated: re-running the generator overwrites them.
+"""
+
+#: Docs the project guide points to, in order: (file under docs/, when to open it).
+#: Only the rows whose file exists in the generated project are rendered, so the
+#: guide never points at a page this scaffold did not receive (a public scaffold
+#: gets the public docs only).
+PROJECT_DOC_ROWS = (
+    ("01 - Quick_Start_Guide.md", "Bootstrapping a new client project from the cookiecutter template"),
+    ("03 - Extractor_parameters_reference.md", "All extractor setup kwargs in one place"),
+    ("04 - Extractor_column_mapping_reference.md", "Mapping your DataFrame columns onto canonical names"),
+    ("05 - Extractor_kpi_reference.md", "KPI filters per extractor"),
+    ("07 - Cache_design_context.md", "When to use the extraction cache"),
+    ("09 - Workflow_architecture.md", "Multi-step workflow runner"),
+    ("09b - Workflow_YAML_reference.md", "Every `configuration/workflow.yml` key"),
+    (
+        "13 - Cloud_storage_principles_and_usage.md",
+        "**S3 / cloud-storage user guide**: the three recipes and their gotchas",
+    ),
+    ("14 - Deployment_patterns.md", "**Deployment**: Pattern A (GitHub Actions cron) vs Pattern B (Docker container)"),
+    ("17 - Weather_extractors.md", "Weather v1 and WeatherFlow"),
+    ("extractors", "Per-extractor deep-dives"),
+)
+
+
+def _docs_site_url() -> str:
+    """The docs site, with the package's UTM tags (``docs_link``), as every link from a project."""
+    from earthdaily.agriculture.reporting.extraction_reporter import docs_link
+
+    return docs_link("agro/", "project-agents-md")
+
+
+def _project_docs_section(target: Path | None) -> str:
+    """The "Bundled reference docs" body, limited to what exists under ``<target>/docs``."""
+    docs = target / "docs" if target is not None else None
+    if docs is None or not docs.is_dir():
+        return "No docs were copied into this project. The full documentation is online at " f"{_docs_site_url()}."
+    rows = []
+    for name, when in PROJECT_DOC_ROWS:
+        entry = docs / name
+        if entry.is_file():
+            rows.append(f"| `docs/{name}` | {when} |")
+        elif entry.is_dir():
+            rows.append(f"| `docs/{name}/` | {when} |")
+    lines = [
+        "The `docs/` folder holds EarthDaily Agriculture's documentation (also online at "
+        f"{_docs_site_url()}). Open it when you need:",
+        "",
+    ]
+    if rows:
+        lines += ["| Doc | When |", "|---|---|", *rows]
+    else:
+        lines.append(f"See the index under `docs/` or {_docs_site_url()}.")
+    showcases = sorted(p.name for p in docs.glob("*.ipynb"))
+    if showcases:
+        lines += [
+            "",
+            "Showcase notebooks in `docs/`, to open and run: " + ", ".join(f"`docs/{n}`" for n in showcases) + ".",
+        ]
+    return "\n".join(lines)
+
+
+def generate_project_agents_md(
+    project_name: str,
+    environment: str,
+    wheel_version: str,
+    install_mode: str = "pypi",
+    target: Path | None = None,
+    project_slug: str | None = None,
+) -> str:
+    """Tool-neutral project guide (``AGENTS.md``) for a generated client project.
+
+    ``install_mode`` mirrors the cookiecutter ``edagro_install_mode``: ``pypi`` (the
+    public default) or ``wheel`` (a contributor's local build in ``dist/``). Every path
+    the guide names exists in the project: the docs rows come from ``<target>/docs``.
+    """
+    wheel_file = f"dist/earthdaily_agriculture-{wheel_version}-py3-none-any.whl"
+    regenerate = (
+        "python -m earthdaily.agriculture.ai_enablement.generate_ai_context --project-target . "
+        f'--project-name "{project_name}" --environment {environment} '
+        f"--wheel-version <new version> --install-mode {install_mode}"
+    )
+    if install_mode == "wheel":
+        install_sentence = "Installs `earthdaily.agriculture` from the local wheel in `dist/`."
+        install_source = f"installed from `{wheel_file}`"
+        extra = f'pip install "{wheel_file}[{{name}}]"'
+        upgrade = (
+            "Rebuild the wheel in your earthdaily-agriculture source checkout with `python -m build`, copy the "
+            "new `.whl` into `dist/`, update `requirements.txt`, then `pip install --force-reinstall "
+            "dist/earthdaily_agriculture-<v>-py3-none-any.whl`. Regenerate this guide and the skill with:"
+        )
+        wheel_dont = "- Don't commit `dist/*.whl` to a public repo.\n"
+    else:
+        install_sentence = "Installs `earthdaily-agriculture` from PyPI (pinned in `requirements.txt`)."
+        install_source = f"from PyPI (`earthdaily-agriculture=={wheel_version}` in `requirements.txt`)"
+        extra = f'pip install "earthdaily-agriculture[{{name}}]=={wheel_version}"'
+        upgrade = (
+            "Change the `earthdaily-agriculture` pin in `requirements.txt`, run `pip install -r "
+            "requirements.txt`, then regenerate this guide and the skill from the installed package with:"
+        )
+        wheel_dont = ""
+    upgrade_section = f"{upgrade}\n\n```bash\n{regenerate}\n```"
+
+    docs_section = _project_docs_section(target)
+    deployment = (
+        "See `docs/14 - Deployment_patterns.md` for the full Pattern A (GitHub Actions cron) vs Pattern B "
+        "(Docker container) decision guide."
+        if target is not None and (target / "docs" / "14 - Deployment_patterns.md").is_file()
+        else f"See the deployment patterns page at {_docs_site_url()} for Pattern A (GitHub Actions cron) vs "
+        "Pattern B (Docker container)."
+    )
+    slug = project_slug or (target.name if target is not None else "<project_slug>")
+    return PROJECT_AGENTS_MD_TEMPLATE.format(
+        project_name=project_name,
+        project_slug=slug,
+        environment=environment,
+        wheel_version=wheel_version,
+        install_sentence=install_sentence,
+        install_source=install_source,
+        docs_section=docs_section,
+        upgrade_section=upgrade_section,
+        extra_s3=extra.format(name="s3"),
+        extra_azure=extra.format(name="azure"),
+        deployment_pointer=deployment,
+        wheel_dont=wheel_dont,
+    )
 
 
 SKILL_MD_HEADER = """---
 name: earthdaily-agriculture
-description: Use when picking an EarthDaily Agriculture extractor, configuring its parameters, wiring it into a WorkflowManager pipeline, or rebuilding/refreshing the local earthdaily.agriculture wheel in dist/. Covers the extractor catalog, paste-ready setup snippets, YAML workflow recipes, and common pitfalls.
+description: Use when picking an EarthDaily Agriculture extractor, configuring its parameters, wiring it into a WorkflowManager pipeline, or upgrading the earthdaily.agriculture version the project pins. Covers the extractor catalog, paste-ready setup snippets, YAML workflow recipes, and common pitfalls.
 ---
 
 # /earthdaily-agriculture — EarthDaily Agriculture extractor recipes
 
-This project uses `earthdaily.agriculture` (installed from the local wheel in `dist/`) to bulk-extract analytics from the EarthDaily Agriculture APIs. Use this skill to pick the right extractor, configure it correctly, and wire it into the workflow.
+This project uses `earthdaily.agriculture` (pinned in `requirements.txt`) to bulk-extract analytics from the EarthDaily Agriculture APIs. Use this skill to pick the right extractor, configure it correctly, and wire it into the workflow.
 
 For full per-extractor parameters, output columns, and methods, open `extractors.md` in this directory.
 """
@@ -1549,8 +1684,7 @@ Driver: `manager.load_workflow("configuration/workflow.yml"); manager.run_workfl
 
 ## Wheel runbook
 
-- **Refresh after upstream changes:** in the earthdaily-agriculture-internal repo run `python -m build`, copy the new `.whl` into this project's `dist/`, then `pip install --force-reinstall dist/earthdaily_agriculture-<v>-py3-none-any.whl`.
-- **Version sync:** `requirements.txt` pins `dist/earthdaily_agriculture-<version>-py3-none-any.whl` — bump that version string when refreshing.
+- **Upgrade:** bump the `earthdaily-agriculture` pin in `requirements.txt` (a PyPI version, or the `dist/` wheel's version in a local-wheel project), reinstall with `pip install -r requirements.txt`, then regenerate the project context as the project's `AGENTS.md` ("Upgrading") shows.
 - **Install fresh:** `python -m venv .venv && .venv\\Scripts\\activate && pip install -r requirements.txt`.
 
 ## Common pitfalls
@@ -1923,12 +2057,9 @@ def _copy_runbooks(
     return sorted(wanted), skipped, []
 
 
-def generate_project_claude_md(project_name: str, environment: str, wheel_version: str) -> str:
-    return PROJECT_CLAUDE_MD_TEMPLATE.format(
-        project_name=project_name,
-        environment=environment,
-        wheel_version=wheel_version,
-    )
+def generate_project_claude_md(project_name: str) -> str:
+    """Project ``CLAUDE.md``: imports ``AGENTS.md`` so Claude Code reads the shared guide."""
+    return PROJECT_CLAUDE_MD_TEMPLATE.format(project_name=project_name)
 
 
 def generate_skill_md(entries: list) -> str:
@@ -1995,7 +2126,7 @@ def main():
     parser.add_argument(
         "--project-target",
         default=None,
-        help="When set, write project-flavored CLAUDE.md + .claude/skills/earthdaily-agriculture/{SKILL.md,extractors.md} into this directory and skip the repo-level outputs. Used by the cookiecutter post-gen hook.",
+        help="When set, write project-flavored AGENTS.md + CLAUDE.md + .claude/skills/earthdaily-agriculture/{SKILL.md,extractors.md} into this directory and skip the repo-level outputs. Used by the cookiecutter post-gen hook.",
     )
     parser.add_argument(
         "--project-name",
@@ -2011,6 +2142,15 @@ def main():
         "--wheel-version",
         default="2.4.0",
         help="earthdaily.agriculture wheel version pinned by the project (only used with --project-target)",
+    )
+    parser.add_argument(
+        "--install-mode",
+        default="pypi",
+        choices=["pypi", "wheel"],
+        help=(
+            "How the project installs earthdaily-agriculture (cookiecutter edagro_install_mode): "
+            "pypi (default) or wheel (a local build in dist/). Only used with --project-target."
+        ),
     )
     parser.add_argument(
         "--personal-skill-target",
@@ -2135,16 +2275,21 @@ def main():
         skill_dir = target / ".claude" / "skills" / "earthdaily-agriculture"
         skill_dir.mkdir(parents=True, exist_ok=True)
 
-        project_claude = generate_project_claude_md(args.project_name, args.environment, args.wheel_version)
+        project_agents = generate_project_agents_md(
+            args.project_name, args.environment, args.wheel_version, install_mode=args.install_mode, target=target
+        )
+        project_claude = generate_project_claude_md(args.project_name)
         skill_md = generate_skill_md(entries)
 
+        (target / "AGENTS.md").write_text(project_agents, encoding="utf-8")
         (target / "CLAUDE.md").write_text(project_claude, encoding="utf-8")
         (skill_dir / "SKILL.md").write_text(skill_md, encoding="utf-8")
         (skill_dir / "extractors.md").write_text(agents_md_tracked, encoding="utf-8")
 
         errors = sum(1 for e in entries if "error" in e)
         print(f"\nProject context generated in {target}:")
-        print("  CLAUDE.md")
+        print("  AGENTS.md")
+        print("  CLAUDE.md (imports AGENTS.md)")
         print("  .claude/skills/earthdaily-agriculture/SKILL.md")
         print("  .claude/skills/earthdaily-agriculture/extractors.md")
         print(f"\nExtractors documented: {len(entries)} ({errors} errors)")

@@ -54,6 +54,7 @@ def cache_single_entity(params_attr):
             cache_params = params or getattr(self, params_attr, None)
 
             # Only attempt cache if enabled
+            input_hash = None
             if self.use_cache and self.cache_key_columns is not None:
                 # Normalize row to dict for entity_id lookup
                 if isinstance(row, pd.Series):
@@ -65,8 +66,9 @@ def cache_single_entity(params_attr):
 
                 entity_id = self.get_entity_value(row_dict, "id", "unknown")
 
-                # Cache lookup
-                cached = self._lookup_entity_cache(entity_id, cache_params)
+                # Cache lookup (id, plus the input hash when the class sets CACHE_INPUT_FIELDS)
+                input_hash = self._cache_input_hash(row_dict)
+                cached = self._lookup_entity_cache(entity_id, cache_params, input_hash=input_hash)
                 if not cached.empty:
                     self.logger.debug(f"[Cache] Hit for entity {entity_id} in {func.__name__}")
                     return {"data": cached, "error": None}
@@ -81,7 +83,7 @@ def cache_single_entity(params_attr):
                 and result.get("data") is not None
                 and not result["data"].empty
             ):
-                self._store_entity_cache(result["data"], cache_params)
+                self._store_entity_cache(result["data"], cache_params, input_hash=input_hash)
 
             return result
 
@@ -197,6 +199,15 @@ class BaseExtractor:
     #: ``run.params.rate_limit``), then ``extractor.rate_limit``, then this.
     #: Single-entity calls are never throttled. See :meth:`_paced`.
     DEFAULT_RATE_LIMIT = None
+
+    #: Entity input fields (canonical keys, resolved through column_mapping) whose
+    #: value changes the API result for the same id, such as ``("geometry", "image_id")``.
+    #: Empty by default: the entity cache matches on the id alone. When set, every cached
+    #: row carries an ``_input_hash`` of these fields and a cache hit needs the same id
+    #: AND the same hash, so a new geometry or image list for a known id is fetched again
+    #: instead of served stale. Cache files written before an extractor sets it count as a
+    #: miss. See :meth:`_cache_input_hash`.
+    CACHE_INPUT_FIELDS: tuple = ()
 
     def __init__(self, bearer_token, token_expiration, config, workflow_ref=None):
         self.bearer_token = bearer_token
@@ -958,14 +969,89 @@ class BaseExtractor:
             self.logger.info(f"[Cache] Evicted {evicted} stale records (TTL={self.cache_ttl_days}d)")
         return fresh
 
-    def _lookup_entity_cache(self, entity_id, params: dict = None) -> pd.DataFrame:
+    # Internal cache columns, never returned to the caller.
+    _CACHE_INTERNALS = ("_cached_at", "_input_hash")
+
+    def _cache_input_value(self, field: str, value):
+        """Canonical text of one ``CACHE_INPUT_FIELDS`` value, for :meth:`_cache_input_hash`.
+
+        A geometry is parsed and normalized, so two spellings of the same polygon (vertex
+        order, spacing, precision of the text) hash alike; text shapely cannot read is used
+        as is. A list joins its items with ``,``. A missing value is ``""``. Extractors whose
+        field has its own forms (Hotspot's image ids) override this.
+        """
+        if value is None:
+            return ""
+        if isinstance(value, (list, tuple)) or (hasattr(value, "tolist") and not isinstance(value, str)):
+            items = value.tolist() if hasattr(value, "tolist") else value
+            return ",".join(str(v).strip() for v in items if v is not None)
+        try:
+            if pd.isna(value):
+                return ""
+        except (TypeError, ValueError):
+            pass
+        text = str(value).strip()
+        if field == "geometry":
+            try:
+                from shapely import normalize, wkt
+
+                return normalize(wkt.loads(text)).wkt
+            except Exception:
+                return text
+        return text
+
+    def _cache_input_hash(self, row):
+        """Hash of the entity's ``CACHE_INPUT_FIELDS``, or None when the class sets none.
+
+        Args:
+            row (dict | pd.Series): One input entity.
+
+        Returns:
+            str | None: 16 hex characters, stored as ``_input_hash`` on every cached row.
+        """
+        if not self.CACHE_INPUT_FIELDS:
+            return None
+        if isinstance(row, pd.Series):
+            row = row.to_dict()
+        parts = [[f, self._cache_input_value(f, self.get_entity_value(row, f))] for f in self.CACHE_INPUT_FIELDS]
+        raw = json.dumps(parts, default=str)
+        # Cache-key discriminator only, not a security use (see _cache_params_hash).
+        return hashlib.md5(raw.encode(), usedforsecurity=False).hexdigest()[:16]
+
+    def _entity_cache_keys(self, entity_list: pd.DataFrame) -> pd.Series:
+        """One cache key per input row: the id, or ``(id, input hash)`` with CACHE_INPUT_FIELDS."""
+        id_col = self.get_mapped_column("id")
+        if not self.CACHE_INPUT_FIELDS:
+            return entity_list[id_col]
+        return pd.Series(
+            [(row[id_col], self._cache_input_hash(row)) for _, row in entity_list.iterrows()],
+            index=entity_list.index,
+            dtype=object,
+        )
+
+    def _cached_row_keys(self, cached: pd.DataFrame):
+        """Cache key of every cached row (see :meth:`_entity_cache_keys`), or None when the
+        cache cannot serve this extractor: no id column, or no ``_input_hash`` column while
+        CACHE_INPUT_FIELDS is set (a file written before the fingerprint)."""
+        id_col = self.get_mapped_column("id")
+        if id_col not in cached.columns:
+            return None
+        if not self.CACHE_INPUT_FIELDS:
+            return cached[id_col]
+        if "_input_hash" not in cached.columns:
+            return None
+        return pd.Series(list(zip(cached[id_col], cached["_input_hash"])), index=cached.index, dtype=object)
+
+    def _lookup_entity_cache(self, entity_id, params: dict = None, input_hash: str = None) -> pd.DataFrame:
         """
         Look up cached results for a single entity.
-        Returns matching rows (without _cached_at) or empty DataFrame if not found.
+        Returns matching rows (without the internal columns) or empty DataFrame if not found.
 
         Args:
             entity_id: Entity ID to look up.
             params (dict, optional): Extraction parameters (for cache filename).
+            input_hash (str, optional): The entity's :meth:`_cache_input_hash`. Required to
+                hit when the class sets CACHE_INPUT_FIELDS.
 
         Returns:
             pd.DataFrame: Cached results for this entity, or empty DataFrame.
@@ -981,31 +1067,39 @@ class BaseExtractor:
         if id_col not in cached.columns:
             return pd.DataFrame()
 
-        match = cached[cached[id_col] == entity_id]
+        mask = cached[id_col] == entity_id
+        if self.CACHE_INPUT_FIELDS:
+            if "_input_hash" not in cached.columns or input_hash is None:
+                return pd.DataFrame()
+            mask &= cached["_input_hash"] == input_hash
+        match = cached[mask]
         if match.empty:
             return pd.DataFrame()
 
         self.logger.debug(f"[Cache] Hit for entity {entity_id}: {len(match)} rows")
-        if "_cached_at" in match.columns:
-            match = match.drop(columns=["_cached_at"])
-        return match
+        return match.drop(columns=[c for c in self._CACHE_INTERNALS if c in match.columns])
 
-    def _store_entity_cache(self, result_df: pd.DataFrame, params: dict = None) -> None:
+    def _store_entity_cache(self, result_df: pd.DataFrame, params: dict = None, input_hash: str = None) -> None:
         """
         Store single-entity results in cache (if caching is enabled).
 
         Args:
-            result_df (pd.DataFrame): Results to cache.
+            result_df (pd.DataFrame): Results to cache. Not modified.
             params (dict, optional): Extraction parameters (for cache filename).
+            input_hash (str, optional): The entity's :meth:`_cache_input_hash`, stored as
+                ``_input_hash`` on each cached row.
         """
         if not self.use_cache or self.cache_key_columns is None:
             return
+        if input_hash is not None:
+            result_df = result_df.assign(_input_hash=input_hash)
         self._update_cache(result_df, params)
 
     def _identify_missing_entities(self, entity_list: pd.DataFrame, cached: pd.DataFrame) -> pd.DataFrame:
         """
         Return entities from entity_list whose results are not already in the cache.
-        Matching is done on the entity ID column.
+        Matching is done on the entity ID column, plus the input hash when the class
+        sets CACHE_INPUT_FIELDS.
 
         Args:
             entity_list (pd.DataFrame): Input entities to process.
@@ -1017,13 +1111,15 @@ class BaseExtractor:
         if cached.empty:
             return entity_list
 
-        id_col = self.get_mapped_column("id")
-        cached_ids = set(cached[id_col].unique()) if id_col in cached.columns else set()
-
-        if not cached_ids:
+        cached_keys = self._cached_row_keys(cached)
+        if cached_keys is None or cached_keys.empty:
             return entity_list
 
-        missing = entity_list[~entity_list[id_col].isin(cached_ids)]
+        if self.CACHE_INPUT_FIELDS:
+            known = set(cached_keys)
+            missing = entity_list[[key not in known for key in self._entity_cache_keys(entity_list)]]
+        else:
+            missing = entity_list[~entity_list[self.get_mapped_column("id")].isin(set(cached_keys.unique()))]
         total = len(entity_list)
         hit = total - len(missing)
         self.logger.info(f"[Cache] {hit}/{total} entities found in cache, {len(missing)} to fetch")
@@ -1058,6 +1154,9 @@ class BaseExtractor:
         dedup_cols = self.cache_key_columns
         if dedup_cols:
             valid_dedup = [c for c in dedup_cols if c in combined.columns]
+            # Rows of the same id cached for another input (CACHE_INPUT_FIELDS) are not duplicates.
+            if valid_dedup and "_input_hash" in combined.columns and "_input_hash" not in valid_dedup:
+                valid_dedup.append("_input_hash")
             if valid_dedup:
                 combined = combined.drop_duplicates(subset=valid_dedup, keep="last")
         else:
@@ -1089,15 +1188,38 @@ class BaseExtractor:
             entity_list (pd.DataFrame): Requested input entities.
 
         Returns:
-            pd.DataFrame: Cached results for requested entities only.
+            pd.DataFrame: Cached results for requested entities only (same id, and same
+            input hash when the class sets CACHE_INPUT_FIELDS).
         """
         if cached.empty:
             return cached
         id_col = self.get_mapped_column("id")
         if id_col not in cached.columns:
             return pd.DataFrame()
+        if self.CACHE_INPUT_FIELDS:
+            cached_keys = self._cached_row_keys(cached)
+            if cached_keys is None:
+                return pd.DataFrame()
+            requested = set(self._entity_cache_keys(entity_list))
+            return cached[[key in requested for key in cached_keys]]
         requested_ids = set(entity_list[id_col].unique())
         return cached[cached[id_col].isin(requested_ids)]
+
+    def _tag_input_hash(self, results: pd.DataFrame, entity_list: pd.DataFrame) -> pd.DataFrame:
+        """Copy of ``results`` with each row's ``_input_hash``, taken from the input entity of
+        the same id, keeping only the rows the bulk path can cache. An id requested with several
+        inputs (one field, several images) cannot be told apart in its result rows: those rows
+        are left out, and ``cache_single_entity`` caches them per row. ``results`` itself
+        unchanged when the class sets no CACHE_INPUT_FIELDS."""
+        id_col = self.get_mapped_column("id")
+        if not self.CACHE_INPUT_FIELDS or id_col not in results.columns or id_col not in entity_list.columns:
+            return results
+        by_id: dict = {}
+        for _, row in entity_list.iterrows():
+            by_id.setdefault(row[id_col], set()).add(self._cache_input_hash(row))
+        hashes = {k: next(iter(v)) for k, v in by_id.items() if len(v) == 1}
+        tagged = results.assign(_input_hash=results[id_col].map(hashes))
+        return tagged[tagged["_input_hash"].notna()]
 
     def clear_cache(self, params: dict = None):
         """
@@ -1187,9 +1309,8 @@ class BaseExtractor:
 
         # Step 3: Get cached results for the requested entities
         cached_results = self._filter_cached_for_request(cached, entity_list)
-        # Remove internal _cached_at column from returned results
-        if "_cached_at" in cached_results.columns:
-            cached_results = cached_results.drop(columns=["_cached_at"])
+        # Remove the internal cache columns from returned results
+        cached_results = cached_results.drop(columns=[c for c in self._CACHE_INTERNALS if c in cached_results.columns])
 
         # Step 4: If everything is cached, return early
         if missing_entities.empty:
@@ -1214,8 +1335,9 @@ class BaseExtractor:
 
         # Step 6: Update cache with new results
         new_results = result.get("results_df", pd.DataFrame())
-        if not new_results.empty:
-            self._update_cache(new_results, params)
+        to_cache = self._tag_input_hash(new_results, missing_entities) if not new_results.empty else new_results
+        if not to_cache.empty:
+            self._update_cache(to_cache, params)
 
         # Step 7: Combine cached + new results
         if not cached_results.empty and not new_results.empty:

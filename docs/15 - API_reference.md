@@ -24,7 +24,7 @@ private helpers are left out. The source is in the
 ## Sections
 
 - **[Orchestration](15a%20-%20API_reference_orchestration.md)** — Workflow orchestration and the base class every extractor inherits from.
-- **[Foundational extractors](15b%20-%20API_reference_foundational.md)** — Coverage, field-level maps, vegetation time series, weather, CropID, field borders and zoning.
+- **[Foundational extractors](15b%20-%20API_reference_foundational.md)** — Coverage, field-level maps, vegetation time series, weather, CropID, field borders, zoning and hotspots.
 - **[Benchmark and warning](15c%20-%20API_reference_benchmark_warning.md)** — Change index, in-season monitoring and difference processors.
 - **[Crop development and stressors](15d%20-%20API_reference_crop_development.md)** — Disease risk, emergence, greenness, harvest, planted area and growing degree days.
 - **[Sustainability and risk management](15e%20-%20API_reference_sustainability_risk.md)** — Bare soil detection, historical and in-season scores, and ZARC.

@@ -4,7 +4,9 @@
 - `location_based_border_url`: the AutomaticBoundary endpoint (`/field-borders/v1/AutomaticBoundary`) used by `LocationBasedBorderExtractor` to derive a polygon from a point WKT.
 - `crop_id_url`: url to fetch crop information for a given geometry
 - `change_index_url`: url for change index calculations between NDVI images
-- `weatherflow_urls`: WeatherFlow weather API (X-API-Key auth), used by `WeatherFlowExtractor`
+- `hotspot_url`: Hotspots processor (scouting points on vegetation / SaMZ / elevation maps), used by `HotspotExtractor`
+- `weatherflow_urls`: WeatherFlow weather API through the EarthDaily API gateway (EDS token), used by
+  `WeatherFlowExtractor`; `weatherflow_direct_urls`: its direct hosts (X-API-Key fallback)
 """
 
 agro_urls = {
@@ -40,6 +42,13 @@ agro_urls = {
     "change_index_url": {
         "preprod": "https://change-index.aws-dev.geosys.com",
         "prod": "https://change-index.aws.geosys.com",
+    },
+    # Hotspots processor (HotspotExtractor): scouting points on a vegetation, SaMZ
+    # or elevation map. Auth0 token on prod (2026-12-15); preprod still answers 403 to
+    # Auth0, so preprod runs set auth_provider="geosys".
+    "hotspot_url": {
+        "preprod": "https://hotspots.aws-dev.geosys.com",
+        "prod": "https://hotspots.aws.geosys.com",
     },
     "inseason_monitoring_url": {
         "preprod": "https://inseason-monitoring.aws-dev.geosys.com/v1",
@@ -138,10 +147,16 @@ agro_urls = {
         "preprod": "https://standing-crop.aws-dev.geosys.com/v1",
         "prod": "https://standing-crop.aws-dev.geosys.com/v1",
     },
-    # WeatherFlow: the new weather service (extractors/weatherflow_functions.py). Auth is an
-    # X-API-Key header, not the Geosys token. The /prod and /dev path IS part of the base URL
-    # (the OpenAPI documents' `servers`).
+    # WeatherFlow: the new weather service (extractors/weatherflow_functions.py). Default
+    # route: the EarthDaily API gateway with the EDS (Auth0) token, like LRTS above. The
+    # direct hosts take only an X-API-Key header (the fallback); the gateway refuses the key
+    # and the direct hosts refuse any token (measured on prod and preprod, 2026-12-17).
     "weatherflow_urls": {
+        "preprod": "https://bleeding-api.test-internal.earthdaily.com/weatherflow",
+        "prod": "https://api.earthdaily.com/weatherflow",
+    },
+    # The /prod and /dev path IS part of the direct base URL (the OpenAPI documents' `servers`).
+    "weatherflow_direct_urls": {
         "preprod": "https://weatherflow.aws-dev.geosys.com/dev",
         "prod": "https://weatherflow.aws.geosys.com/prod",
     },

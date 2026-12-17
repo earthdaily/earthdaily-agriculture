@@ -23,6 +23,9 @@ my_project/
 ├── .env.template                     # Credential template
 ├── requirements.txt                  # Pins `earthdaily-agriculture==X.Y.Z` and your project deps
 ├── README.md                         # Project-specific docs
+├── AGENTS.md                         # Project guide for any AI assistant (generated)
+├── CLAUDE.md                         # Imports AGENTS.md for Claude Code (generated)
+├── .claude/skills/earthdaily-agriculture/  # Extractor skill: SKILL.md + extractors.md (generated)
 │
 ├── app/                              # Project-specific business logic
 │   ├── __init__.py

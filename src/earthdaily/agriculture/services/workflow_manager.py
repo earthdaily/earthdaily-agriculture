@@ -1,5 +1,5 @@
 """
-Workflow Manager - Orchestrator for Prefect-based workflows.
+Workflow Manager - Orchestrator for multi-step extraction workflows.
 Handles environment setup, authentication, entity loading, and workflow execution.
 """
 
@@ -132,7 +132,7 @@ class WorkflowManager:
     2. Managing authentication tokens
     3. Loading entities to process
     4. Instantiating extractors
-    5. Executing Prefect flows with prepared inputs
+    5. Running workflow steps (``run_workflow``) with prepared inputs
     """
 
     def __init__(

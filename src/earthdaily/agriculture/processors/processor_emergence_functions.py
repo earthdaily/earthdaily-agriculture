@@ -56,7 +56,7 @@ class EmergenceExtractor(BaseExtractor):
     setup (``season_*``, ``year``), never from a per-entity sowing date.
 
     Documentation: https://docs.earthdaily.com/agro/library/Emergence/?utm_source=github&utm_medium=repo&utm_campaign=earthdaily-agriculture&utm_content=docstring
-    Notebook:      EDAgriculture_Emergence_Processor_Function_Dev.ipynb
+    Notebook:      https://github.com/earthdaily/Examples-and-showcases/blob/main/agriculture/EDAgriculture_Emergence.ipynb
     OpenAPI:       https://emergence-detection.aws.geosys.com/v1/openapi.json
     Operation:     POST /launch
 

@@ -33,6 +33,7 @@ See examples [here](./EDAgriculture_KPI_Showcase.ipynb)
 | CoverageExtractor | `earthdaily.agriculture.extractors.coverage_function` | `setup_coverage_parameters()` | No |
 | FLMExtractor | `earthdaily.agriculture.extractors.FLM_functions` | `setup_flm_parameters()` | No |
 | ZoningExtractor | `earthdaily.agriculture.extractors.zoning_functions` | `setup_zoning_parameters()` | No |
+| HotspotExtractor | `earthdaily.agriculture.processors.processor_hotspot_functions` | `setup_hotspot_parameters()` | No |
 | cropidExtractor | `earthdaily.agriculture.extractors.cropid_functions` | `setup_cropid_parameters()` | No |
 | RegionalExtractor | `earthdaily.agriculture.extractors.regional_ts_extractor` | `setup_regional_parameters()` | No |
 | EmergenceExtractor | `earthdaily.agriculture.processors.processor_emergence_functions` | `setup_emergence_parameters()` | No |

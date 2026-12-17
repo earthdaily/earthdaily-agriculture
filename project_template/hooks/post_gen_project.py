@@ -14,7 +14,8 @@ Runs once, immediately after the project directory is rendered. Five jobs:
      what the project gets, which is what keeps internal-only material out of
      public scaffolds without a single conditional. See `_copy_docs`.
 
-  2. Generate the project's `CLAUDE.md` + `.claude/skills/earthdaily-agriculture/{SKILL.md,
+  2. Generate the project's `AGENTS.md` (tool-neutral guide), `CLAUDE.md` (imports it) and
+     `.claude/skills/earthdaily-agriculture/{SKILL.md,
      extractors.md}` from the live `earthdaily.agriculture` source — keeps the
      **project-local** `/earthdaily-agriculture` skill in sync with the actual extractor
      catalogue without committing static copies into the template.
@@ -55,6 +56,8 @@ PROJECT_DESCRIPTION = "{{ cookiecutter.project_description }}"
 PROJECT_TYPE = "{{ cookiecutter.project_type }}".strip().lower()
 ENVIRONMENT = "{{ cookiecutter.environment }}"
 WHEEL_VERSION = "{{ cookiecutter.edagro_wheel_version }}"
+# pypi (public default) or wheel (--use-local-wheel); worded into the generated AGENTS.md.
+INSTALL_MODE = "{{ cookiecutter.edagro_install_mode }}".strip().lower() or "pypi"
 IS_BACKOFFICE = PROJECT_TYPE == "backoffice"
 INCLUDE_INTERNAL_DOCS = "{{ cookiecutter.include_internal_docs }}".strip().lower() in {
     "y",
@@ -319,7 +322,7 @@ def _copy_backoffice(target: Path) -> None:
 
 
 def _run_project_target(target: Path) -> bool:
-    """Generate project-local CLAUDE.md + .claude/skills/earthdaily-agriculture/. Returns True on success."""
+    """Generate project-local AGENTS.md + CLAUDE.md + .claude/skills/earthdaily-agriculture/. Returns True on success."""
     cmd = [
         sys.executable,
         "-m",
@@ -332,6 +335,8 @@ def _run_project_target(target: Path) -> bool:
         ENVIRONMENT,
         "--wheel-version",
         WHEEL_VERSION,
+        "--install-mode",
+        INSTALL_MODE,
     ]
     try:
         subprocess.run(cmd, check=True, cwd=str(EDAGRO_SOURCE))
@@ -457,7 +462,7 @@ def main() -> None:
     if not SCRIPT.exists():
         print(
             f"[earthdaily-agriculture] WARNING: generator not found at {SCRIPT}. "
-            "Skipping CLAUDE.md / skill generation. "
+            "Skipping AGENTS.md / CLAUDE.md / skill generation. "
             "Re-run later with: "
             f"python -m {GENERATOR_MODULE} --project-target {target} "
             f'--project-name "{PROJECT_NAME}" --environment {ENVIRONMENT} '

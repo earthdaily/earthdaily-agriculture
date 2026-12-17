@@ -11,7 +11,8 @@
 ├── .gitignore
 ├── requirements.txt                   # Python dependencies
 ├── README.md
-├── CLAUDE.md                          # Project context for Claude Code
+├── AGENTS.md                          # Project guide for any AI assistant (generated)
+├── CLAUDE.md                          # Imports AGENTS.md for Claude Code (generated)
 ├── Dockerfile                         # Container image (Pattern B)
 ├── Dockerfile.headless                # Lean image for large stateless runs (Pattern B)
 ├── app/                               # Project-specific code
@@ -79,7 +80,7 @@ Set `EDAGRO_LOG_CONSOLE_ONLY=1` to skip the rotating file-sink and emit logs onl
 
 ## Reference docs
 
-The `docs/` folder ships with EarthDaily Agriculture's reference documentation. See `CLAUDE.md` for an indexed table of what's where.
+The `docs/` folder ships with EarthDaily Agriculture's reference documentation. See `AGENTS.md` for an indexed table of what's where.
 
 ## Pre-commit hooks
 

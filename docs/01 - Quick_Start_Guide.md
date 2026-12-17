@@ -31,7 +31,18 @@ Both paths end at the same place: a notebook that authenticates against the Eart
 
 ## Scaffold a project
 
-Two equivalent flows. Pick whichever fits your starting state.
+Two equivalent flows. Pick whichever fits your starting state, or let an AI assistant run A.1 for you.
+
+### A.0 — Let an AI coding assistant do it
+
+Open an AI coding assistant that can run commands (Claude Code, Codex, Cursor, GitHub Copilot in agent mode) in the folder where you keep your projects, and paste:
+
+```text
+Create a new EarthDaily Agriculture project in a folder named my-project.
+Follow https://github.com/earthdaily/earthdaily-agriculture/blob/main/AGENTS.md
+```
+
+The repository's `AGENTS.md` walks the assistant through A.1 below: it asks for a one-line description and the environment, scaffolds the project, and hands over to the project's own `AGENTS.md`. You fill in `.env` yourself; the assistant is told never to ask for credentials.
 
 ### A.1 — Drop the bootstrap into an empty repo
 
@@ -41,12 +52,18 @@ Best when you've just created an empty GitHub repo and cloned it locally — the
 # 1. Create or clone your empty repo and cd into it.
 cd path/to/my-empty-repo
 
-# 2. Pull init_project.py from the package's GitHub repo:
-curl -O https://raw.githubusercontent.com/earthdaily/earthdaily-agriculture/main/init_project.py
+# 2. Get the template: a shallow clone of the package's GitHub repo, next to your project.
+git clone --depth 1 https://github.com/earthdaily/earthdaily-agriculture.git ../earthdaily-agriculture-template
 
-# 3. Run it.
-python init_project.py
+# 3. Create the project's venv with the package in it (Windows: .venv\Scripts\python).
+python -m venv .venv
+.venv/bin/python -m pip install earthdaily-agriculture cookiecutter
+
+# 4. Run the bootstrap with the venv's Python.
+.venv/bin/python ../earthdaily-agriculture-template/init_project.py --template ../earthdaily-agriculture-template
 ```
+
+Why the clone and the venv: the template copies the documentation from the repository it is generated from, and writes the project's AI context by importing the package. A lone `init_project.py`, or a Python without the package, still creates the project, but without `docs/`, `AGENTS.md`, `CLAUDE.md` and the skill (the script prints a warning saying so).
 
 The script will:
 
@@ -54,7 +71,7 @@ The script will:
 2. **Lock `project_slug` to the target folder name** so the slug can never drift from the git repo / folder name.
 3. **Prompt once** for `project_description`. Everything else uses sensible defaults (pass `--non-interactive` to skip this prompt too).
 4. **Run cookiecutter** with `overwrite_if_exists=True` so the template populates your existing folder in place.
-5. **Generate `CLAUDE.md` + `/earthdaily-agriculture` skill** via the post-generation hook (see [`12 - AI enablement.md`](12%20-%20AI%20enablement.md)).
+5. **Generate `AGENTS.md` + `CLAUDE.md` + the `/earthdaily-agriculture` skill** via the post-generation hook (see [`12 - AI enablement.md`](12%20-%20AI%20enablement.md)).
 
 Flags:
 

@@ -21,7 +21,7 @@ This package ships three layers of pre-flattened context so AI assistants pick u
 
 | Channel                          | When loaded                                     | What's in it                                                                                |
 | -------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `CLAUDE.md` (your project)        | Every turn (always-on)                         | Short, durable framing — package purpose, environment, workspace layout, key design rules    |
+| `AGENTS.md` + `CLAUDE.md` (your project) | Every turn (always-on); `CLAUDE.md` imports `AGENTS.md` | Project guide for any assistant: environment, package version, workspace layout, docs index, credential rules |
 | `.claude/skills/earthdaily-agriculture/` (skill)  | When you type `/earthdaily-agriculture` or the description matches | Extractor decision table, paste-ready recipes, common pitfalls                          |
 | Per-extractor cards               | On demand by tools that read them               | Full per-extractor cards (parameters, entity fields, output columns, methods)               |
 
@@ -29,23 +29,43 @@ All three are produced from a single source of truth: the **structured docstring
 
 ---
 
+## Start from the repository URL
+
+The public repository carries the entry points an assistant reads first, next to the README:
+
+- `AGENTS.md`: the step-by-step bootstrap (clone the release tag, create a venv with the package, run `init_project.py`, check the result, hand over). Codex, Cursor, Copilot and Gemini read it directly.
+- `CLAUDE.md`: imports `AGENTS.md` for Claude Code.
+- `llms.txt`: an index of the README, `AGENTS.md` and the docs for assistants that fetch pages.
+
+The README's "Start a project with an AI assistant" section holds the prompt to paste:
+
+```text
+Create a new EarthDaily Agriculture project in a folder named my-project.
+Follow https://github.com/earthdaily/earthdaily-agriculture/blob/main/AGENTS.md
+```
+
+These files, like every generated project guide, may point only to content that ships with them: the release build fails on a reference to a file the public repository does not have, and CI scaffolds a project from the public payload on every pull request to check the result.
+
+---
+
 ## Out of the box: what gets generated automatically
 
 If you scaffold your project from the cookiecutter template (see [`01 - Quick_Start_Guide.md`](01%20-%20Quick_Start_Guide.md)), the post-generation hook runs at project creation time and writes:
 
-- `<your_project>/CLAUDE.md` — small (~30 lines) project-flavoured project memory: env (`prod`/`preprod`), package version, workspace layout, pointer to the `/earthdaily-agriculture` skill.
+- `<your_project>/AGENTS.md` — the project guide for any AI assistant: env (`prod`/`preprod`), package version and where it installs from (PyPI or a local wheel), workspace layout, credential rules, the docs that were copied, how to upgrade, pointer to the skill.
+- `<your_project>/CLAUDE.md` — imports `AGENTS.md` (`@AGENTS.md`), so Claude Code reads the same guide.
 - `<your_project>/.claude/skills/earthdaily-agriculture/SKILL.md` — the skill body: YAML front matter, an auto-generated extractor decision table grouped by category, paste-ready Python and YAML recipes, common pitfalls.
 - `<your_project>/.claude/skills/earthdaily-agriculture/extractors.md` — full per-extractor cards.
 
-Drop your project into Claude Code and the always-on `CLAUDE.md` plus the on-demand `/earthdaily-agriculture` skill cover most of what an assistant needs to know.
+Open your project in any AI coding assistant and the always-on `AGENTS.md` plus the skill files cover most of what it needs to know; Claude Code also loads the skill as `/earthdaily-agriculture`.
 
 If you didn't use the cookiecutter template, you can run the generator yourself any time:
 
 ```bash
-python -m earthdaily.agriculture.ai_enablement.generate_ai_context --project-target .
+python -m earthdaily.agriculture.ai_enablement.generate_ai_context --project-target . --install-mode pypi
 ```
 
-(Replace `.` with the path to your project if you're running from elsewhere.)
+(Replace `.` with the path to your project if you're running from elsewhere; `--install-mode wheel` for a project that installs a local wheel from `dist/`.)
 
 ---
 
@@ -80,11 +100,11 @@ Practical upshot: AI assistants get a reliable, machine-readable contract for ev
 
 ---
 
-## Layer 1 — `CLAUDE.md` (always-on memory)
+## Layer 1 — `AGENTS.md` + `CLAUDE.md` (always-on memory)
 
-`CLAUDE.md` files in your project root and inside the package's own repo are loaded automatically into Claude Code's context every turn. That makes them expensive — every line costs tokens forever — so they're kept short and durable.
+`AGENTS.md` is the tool-neutral project guide that Codex, Cursor, Copilot and Gemini load; `CLAUDE.md` imports it, so Claude Code loads the same text. Both are read every turn. That makes them expensive — every line costs tokens forever — so they're kept short and durable.
 
-### What's in your project's `CLAUDE.md`
+### What's in your project's `AGENTS.md`
 
 After the post-gen hook runs (or you ran `generate_ai_context.py --project-target .`):
 

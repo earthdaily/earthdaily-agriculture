@@ -171,7 +171,7 @@ Two things follow, and they remove most of the remaining glue:
 
 **Method:** `setup_weatherflow_parameters()`
 **Module:** `earthdaily.agriculture.extractors.weatherflow_functions`
-**Auth:** WeatherFlow API key (`WEATHERFLOW_API_KEY`), not the EarthDaily Agriculture token. See [Weather extractors](17 - Weather_extractors.md).
+**Auth:** EarthDaily API token (`EDS_API_TOKEN`) through the EarthDaily API gateway; a WeatherFlow API key (`WEATHERFLOW_API_KEY`) is the fallback. The Geosys login is not accepted. See [Weather extractors](17 - Weather_extractors.md).
 
 | Parameter | Default | Description |
 |---|---|---|
@@ -233,6 +233,36 @@ Two things follow, and they remove most of the remaining glue:
 | `stats_geo` | One row **per zone**, carrying that zone's geometry (segments merged into a `GEOMETRYCOLLECTION`) plus its mean/max/min/area, with the field-level stats repeated on every row. |
 | `links` | Direct download links (requires `directLinks=True`, set automatically). |
 | `file` | Downloads the map; requires `map_format`. `output_path` defaults to `<results dir>/maps`, which follows `EDAGRO_OUTPUT_PREFIX`. |
+
+---
+
+### HotspotExtractor
+
+**Method:** `setup_hotspot_parameters()`
+**Module:** `earthdaily.agriculture.processors.processor_hotspot_functions`
+
+Scouting points (hotspots) computed on a map of the field. Take `image_id` from
+`CoverageExtractor`, as for `FLMExtractor`.
+
+| Parameter | Default | Description |
+|---|---|---|
+| `map_type` | `"vegetation"` | Map the hotspots are computed on: `vegetation`, `zoning` (SaMZ) or `elevation` |
+| `vegetation_index` | `"NDVI"` | Index of the vegetation map: `NDVI`, `EVI`, `CVI`, `CVIN`, `GNDVI`, `NDMI`, `NDWI`, `S2REP`. Vegetation only |
+| `hotspot_type` | `"Polygon"` | `Polygon`: points per zone part. `Zone`: one point per zone |
+| `positions` | `["Median"]` | Where in each zone the point sits: `PointOnSurface`, `Maximum`, `Minimum`, `Average`, `Median`. Several give several points. Ignored by `zoning` |
+| `zones_count` | `5` | Number of zones the map is split into (1 to 20 for `zoning`; the API sets the limit for the other maps) |
+| `output_epsg` | `4326` | EPSG of the returned points, a positive integer |
+| `output_format` | `"api"` | `api`: hotspots as rows. `shp.zip`, `kml`, `gml`: one file per entity, saved under `output_path` as `{name}_{id}_{map}_{image date}_{zones}zones_hotspots.{ext}` (several images: first-last date and count, such as `20250901-20250927_3img`; elevation: no date) |
+| `output_layout` | `"long"` | Shape of the `api` result. `long`: one row per hotspot. `wide`: one row per entity, with `hotspot_count` and `hotspot_{i}_segment_id`, `hotspot_{i}_position`, `hotspot_{i}_value`, `hotspot_{i}_geometry`, numbered by zone then position. Handy as the input of a next workflow step |
+| `output_path` | `None` | File directory; defaults to `<results dir>/maps`, which follows `EDAGRO_OUTPUT_PREFIX` |
+
+**`map_type` values:**
+
+| Map type | `image_id` per entity | Notes |
+|---|---|---|
+| `vegetation` | one or more (list or comma-separated string) | Uses `vegetation_index` and `positions` |
+| `zoning` | 1 to 20 | SaMZ zones; the API always returns `PointOnSurface` with `value` 0 |
+| `elevation` | not used | `value` is the elevation in meters |
 
 ---
 
@@ -574,6 +604,7 @@ Legend: **S** = season window params (`season_duration`, `season_start_day`, `se
 | WeatherFlowExtractor | | `model` | | | `weather_type`, `weather_parameters`, `units`, `naming`, `kpi_filter` |
 | cropidExtractor | | | | | `begin_year`, `end_year`, `mask_type`, `limit_nb_crop`, `mode` |
 | ZoningExtractor | | | | | `num_zones`, `output_epsg`, `postprocess` |
+| HotspotExtractor | | `map_type`, `vegetation_index` | | | `hotspot_type`, `positions`, `zones_count`, `output_format`, `output_layout` |
 | RegionalExtractor | `start_date`, `end_date` | `index` | | | `idblock`, `idpixeltype`, `indicatorTypeIds`, `fillyeargap` |
 | DiseaseExtractor | `start_date`, `end_date` | | | | |
 | EmergenceExtractor | | | **S** | `data_source` | `emergence_type` |

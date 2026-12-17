@@ -3,7 +3,8 @@
 Re-runs ``generate_ai_context.py --project-target .`` against the earthdaily-agriculture-internal
 source code on disk, regenerating:
 
-  - ``CLAUDE.md``                        — project-flavoured AI memory
+  - ``AGENTS.md``                        — project guide for any AI assistant
+  - ``CLAUDE.md``                        — imports AGENTS.md for Claude Code
   - ``.claude/skills/earthdaily-agriculture/SKILL.md``   — on-demand extractor skill
   - ``.claude/skills/earthdaily-agriculture/extractors.md`` — full per-extractor reference
 
@@ -40,6 +41,7 @@ from pathlib import Path
 PROJECT_NAME = "{{ cookiecutter.project_name }}"
 ENVIRONMENT = "{{ cookiecutter.environment }}"
 WHEEL_VERSION = "{{ cookiecutter.edagro_wheel_version }}"
+INSTALL_MODE = "{{ cookiecutter.edagro_install_mode }}".strip().lower() or "pypi"
 
 # Common locations a teammate might clone earthdaily-agriculture-internal. Extend freely —
 # the discovery loop short-circuits on the first hit.
@@ -54,7 +56,7 @@ COMMON_LOCATIONS = [
 
 
 def _looks_like_edagro_clone(candidate: Path) -> bool:
-    return (candidate / "src" / "earthdaily.agriculture" / "scripts" / "generate_ai_context.py").is_file()
+    return (candidate / "src" / "earthdaily" / "agriculture" / "ai_enablement" / "generate_ai_context.py").is_file()
 
 
 def _find_edagro_client(explicit: Path | None) -> Path | None:
@@ -65,7 +67,7 @@ def _find_edagro_client(explicit: Path | None) -> Path | None:
             return candidate
         print(
             f"[earthdaily-agriculture] WARN: --template {candidate} is not an earthdaily-agriculture-internal clone "
-            "(missing src/earthdaily/agriculture/scripts/generate_ai_context.py).",
+            "(missing src/earthdaily/agriculture/ai_enablement/generate_ai_context.py).",
             file=sys.stderr,
         )
         return None
@@ -126,6 +128,8 @@ def main() -> int:
         ENVIRONMENT,
         "--wheel-version",
         WHEEL_VERSION,
+        "--install-mode",
+        INSTALL_MODE,
     ]
 
     print(f"[earthdaily-agriculture] Refreshing AI context using {edagro_root}")

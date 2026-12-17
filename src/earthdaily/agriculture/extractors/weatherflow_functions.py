@@ -5,9 +5,11 @@ Built as a near-copy of ``weather_functions.py`` (Geosys Weather v1) so a caller
 with few edits: same setup → get → format → process → bulk flow, same ``historical_years`` /
 ``kpi_filter`` / ``use_cache`` / ``spatial_grouping`` behavior. What differs is the API:
 
-- **Auth** is an ``X-API-Key`` header, not the Geosys token. The key helpers
-  (:func:`resolve_api_key`, :func:`api_key_headers`) are plain functions with no extractor
-  state, so they can move to ``core/`` unchanged if another API needs them.
+- **Auth**: the EDS (Auth0) token through the EarthDaily API gateway by default; an
+  ``X-API-Key`` header on the direct host as the fallback. Never the Geosys token: the
+  gateway refuses the API key and the direct host refuses any token (measured 2026-12-17).
+  The key helpers (:func:`resolve_api_key`, :func:`api_key_headers`) are plain functions
+  with no extractor state, so they can move to ``core/`` unchanged if another API needs them.
 - **Models**: ``era5`` and ``seamless`` (history), ``ifs`` and ``icon_eu`` (history and
   forecast). One call covers at most 366 days (daily) or 10 local days (hourly), so
   longer ranges are split.
@@ -19,7 +21,8 @@ with few edits: same setup → get → format → process → bulk flow, same ``
   them). Each column's source unit is read from :meth:`WeatherFlowExtractor.describe_model`;
   conversions use ``core.units`` (pint). ``output_units`` lists the units of the output.
 - **Status codes**: 200 rows, 204 no rows, 400 / 422 refused request (not retried), 503
-  busy (retried after ``Retry-After``).
+  busy, 429 over the organization's capacity and 202 not ready yet (all retried after
+  ``Retry-After``); a gateway 401 / 403 switches to the API key once when one is set.
 - **Time**: ``date`` is the location's local civil time, without a zone: the local day for
   daily rows (Weather v1's days are local days too, so the two join on the date), the step
   start for hourly rows. Hourly rows also carry ``date_utc`` (tz-aware UTC), unique even
@@ -29,6 +32,7 @@ with few edits: same setup → get → format → process → bulk flow, same ``
 
 #  Standard Library
 import os
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date as date_type
@@ -47,6 +51,7 @@ from tqdm import tqdm
 from earthdaily.agriculture.config.urls import agro_urls
 from earthdaily.agriculture.config.weather_normalization import SNOWFALL_COLUMNS
 from earthdaily.agriculture.config.weather_normalization import WEATHERFLOW_VOCABULARY as VOCABULARY
+from earthdaily.agriculture.core import auth
 from earthdaily.agriculture.core.api_utils import (
     export_results,
     filter_entities,
@@ -109,11 +114,15 @@ def api_columns_for(requested: list[str]) -> set[str]:
 
 
 # -------------------------------------------------------------------------------------------
-# API key (temporary auth). Standalone on purpose: no extractor state, so these two functions
+# API key (fallback auth). Standalone on purpose: no extractor state, so these two functions
 # can move to core/ as they are if another API-key service needs them.
 # -------------------------------------------------------------------------------------------
 
 API_KEY_HEADER = "X-API-Key"
+#: ``WeatherFlowExtractor.auth_route`` values: the EarthDaily API gateway with the EDS
+#: token, or the direct host with the API key.
+WEATHERFLOW_GATEWAY = "gateway"
+WEATHERFLOW_DIRECT = "api_key"
 _ENV_PREFIX = {"prod": "PROD", "preprod": "PREPROD"}
 
 
@@ -238,10 +247,16 @@ class WeatherFlowExtractor(BaseExtractor):
         One call covers at most 366 days (daily) or 10 local days (hourly); longer ranges are split.
         A forecast starts no earlier than today at the location, which ahead of UTC can be tomorrow.
         ifs history covers the last 15 complete local days only.
-        Needs a WeatherFlow API key: api_key=, config["weatherflow_api_key"], PROD_/PREPROD_WEATHERFLOW_API_KEY or WEATHERFLOW_API_KEY.
+        Signs in with the EDS API token (EDS_API_TOKEN, PROD_/PREPROD_EDS_API_TOKEN or eds_api_token=) through the EarthDaily API gateway. Fallback: a WeatherFlow API key (api_key=, config["weatherflow_api_key"], PROD_/PREPROD_WEATHERFLOW_API_KEY or WEATHERFLOW_API_KEY) on the direct host, used when no EDS token is set, when the gateway refuses the token, or always when api_key= is passed. The Geosys login is not accepted.
     """
 
-    def __init__(self, bearer_token, token_expiration, config, workflow_ref=None, api_key=None):
+    #: WeatherFlow takes the Auth0 (EDS) token through the EarthDaily API gateway and never
+    #: the Geosys token, so the global provider choice, the preprod link flag and the Geosys
+    #: fallback do not apply. Its own fallback is the X-API-Key on the direct host.
+    AUTH0_SUPPORTED = True
+    GEOSYS_SUPPORTED = False
+
+    def __init__(self, bearer_token, token_expiration, config, workflow_ref=None, api_key=None, eds_api_token=None):
         # Initialize BaseExtractor first (sets env, paths, logger, credentials, etc.)
         super().__init__(bearer_token, token_expiration, config, workflow_ref)
 
@@ -250,41 +265,110 @@ class WeatherFlowExtractor(BaseExtractor):
         self._column_units = {}  # {(model, dataset, aggregation): {column: unit label}}
         self.output_units = {}  # {output column: unit} of the last formatted responses
 
-        # Specific API endpoint for WeatherFlow
-        self.weatherflow_url = agro_urls["weatherflow_urls"][self.env]
-
-        # X-API-Key auth: resolved once here so a missing key fails at construction, not per entity.
+        # Two routes (measured 2026-12-17): the gateway accepts only the EDS token and the
+        # direct host only the API key. The gateway follows the token's environment
+        # (`WorkflowManager(eds_env=)`), the direct host the extractor's.
+        self.eds_api_token = eds_api_token or (config or {}).get("eds_api_token")
         self.api_key = resolve_api_key("weatherflow", self.env, api_key=api_key, config=config)
-        if not self.api_key:
+        self._gateway_url = agro_urls["weatherflow_urls"][self._auth0_env()]
+        self._direct_url = agro_urls["weatherflow_direct_urls"][self.env]
+        self._route_lock = threading.Lock()
+
+        if api_key:
+            self._use_api_key("api_key= was passed")
+        elif auth.has_credentials(auth.AUTH0, self._auth0_env(), self._eds_api_token()):
+            self.auth_route = WEATHERFLOW_GATEWAY
+            self.weatherflow_url = self._gateway_url
+            # Exchanged here rather than lazily, so a bad token fails (or falls back) at
+            # construction, not midway through a bulk run.
+            try:
+                self.bearer_token, self.token_expiration = self.get_new_token()
+            except Exception as exc:
+                if not self.api_key:
+                    self.logger.error(f"🔑 EDS token exchange failed and no WeatherFlow API key is set: {exc}")
+                    raise
+                self.logger.warning(f"🔑 EDS token exchange failed ({exc}); using the WeatherFlow API key instead")
+                self._use_api_key("the EDS token exchange failed")
+        elif self.api_key:
+            self._use_api_key("no EDS API token is set")
+        else:
+            prefix = _ENV_PREFIX.get(self.env, self.env.upper())
             raise ValueError(
-                f"❌ No WeatherFlow API key for env={self.env!r}: pass api_key=, or set "
-                f"{_ENV_PREFIX.get(self.env, self.env.upper())}_WEATHERFLOW_API_KEY or WEATHERFLOW_API_KEY "
-                "in src/.env. The LRTS and EDS keys are not valid here."
+                f"❌ No WeatherFlow credentials for env={self.env!r}: set EDS_API_TOKEN (or "
+                f"{prefix}_EDS_API_TOKEN) in src/.env to sign in through the EarthDaily API gateway, or "
+                f"pass api_key= / set {prefix}_WEATHERFLOW_API_KEY for the direct host. "
+                "The Geosys login and the LRTS key are not valid here."
             )
 
-        self.logger.info(f"🌤️ WeatherFlowExtractor initialized for env: {self.env}")
+        self.logger.info(f"🌤️ WeatherFlowExtractor initialized for env: {self.env} ({self.auth_route})")
         if self.output_path:
             self.logger.info(f"📁 Output path set to: {self.output_path}")
         if self.partial_path:
             self.logger.info(f"📦 Partial results path: {self.partial_path}")
 
-    def ensure_token_valid(self):
-        """No-op: WeatherFlow authenticates with ``X-API-Key``, not the Geosys token.
+    def _use_api_key(self, reason: str):
+        """Switch to the direct host with the X-API-Key header (``reason`` is logged)."""
+        self.auth_route = WEATHERFLOW_DIRECT
+        self.weatherflow_url = self._direct_url
+        self.logger.debug(f"🔑 WeatherFlow uses the API key on the direct host: {reason}")
 
-        Kept so the ``@requires_token`` decorators copied from WeatherExtractor stay harmless
-        and the two modules stay comparable line by line.
+    def ensure_token_valid(self):
+        """Refresh the EDS token on the gateway route; no-op with the API key.
+
+        On the API-key route nothing is refreshed, so the ``@requires_token`` decorators never
+        reach an identity service.
         """
+        if getattr(self, "auth_route", None) == WEATHERFLOW_GATEWAY:
+            return super().ensure_token_valid()
         return self.bearer_token, self.token_expiration
 
     def get_new_token(self):
-        """No Geosys token to refresh (see :meth:`ensure_token_valid`)."""
+        """A fresh EDS token on the gateway route (see BaseExtractor); nothing with the API key."""
+        if getattr(self, "auth_route", None) == WEATHERFLOW_GATEWAY:
+            return super().get_new_token()
         return self.bearer_token, self.token_expiration
 
+    def _send(self, path, params, timeout):
+        """One ``GET`` on the current route, with that route's credentials."""
+        if self.auth_route == WEATHERFLOW_GATEWAY:
+            self.ensure_token_valid()
+            headers = {"Authorization": f"Bearer {self.bearer_token}", "Accept": "application/json"}
+        else:
+            headers = api_key_headers(self.api_key)
+        return requests.get(f"{self.weatherflow_url}{path}", params=params, headers=headers, timeout=timeout)
+
+    def _fall_back_to_api_key(self, response) -> bool:
+        """After the gateway refused the token (401 / 403), switch to the API key once.
+
+        Returns True when the call should be sent again, on the direct host. Without an API
+        key the refusal stands and is raised as usual (not retried).
+        """
+        if response.status_code not in (401, 403) or not self.api_key:
+            return False
+        with self._route_lock:
+            if self.auth_route == WEATHERFLOW_GATEWAY:
+                self.logger.warning(
+                    f"🔑 The WeatherFlow gateway refused the EDS token (HTTP {response.status_code}: "
+                    f"{(response.text or '')[:200]}); using the WeatherFlow API key for the rest of the run"
+                )
+                self._use_api_key(f"the gateway answered {response.status_code}")
+        return True
+
     def _get(self, path, params=None, timeout=60):
-        """``GET <weatherflow_url><path>`` with the API key; returns the decoded JSON, or None on 204."""
-        response = requests.get(
-            f"{self.weatherflow_url}{path}", params=params, headers=api_key_headers(self.api_key), timeout=timeout
-        )
+        """``GET <weatherflow_url><path>`` on the current route; the decoded JSON, or None on 204.
+
+        A 202 (the gateway accepted the request but has no answer yet) is raised as an
+        ``HTTPError``, which the caller's retry wrapper retries like a 503 (honoring
+        ``Retry-After``). A 429 (the organization's capacity) is retried the same way.
+        """
+        route = self.auth_route
+        response = self._send(path, params, timeout)
+        if route == WEATHERFLOW_GATEWAY and self._fall_back_to_api_key(response):
+            response = self._send(path, params, timeout)
+        if response.status_code == 202:
+            raise requests.exceptions.HTTPError(
+                "202 Accepted: WeatherFlow has no answer yet, retry later", response=response
+            )
         if response.status_code == 204:
             return None
         response.raise_for_status()

@@ -43,6 +43,7 @@ Convention:
 | **RegionalExtractor** | `extractors/regional_ts_extractor.py` | `start_date`, `end_date` | NOT_OVERRIDABLE |
 | **cropidExtractor** | `extractors/cropid_functions.py` | `begin_year`, `end_year` | NOT_OVERRIDABLE |
 | **ZoningExtractor** | `extractors/zoning_functions.py` | — | N/A (image_id driven) |
+| **HotspotExtractor** | `processors/processor_hotspot_functions.py` | — | N/A (image_id driven; none for `elevation`) |
 | **DifferenceExtractor** | `extractors/difference_functions.py` | — | N/A (image_id pair) |
 | **ChangeIndexExtractor** | `processors/processor_change_index_functions.py` | — | N/A (image_id pair) |
 | **GreennessExtractor** | `processors/processor_greenness_functions.py` | `season_duration`, `season_start_day`, `season_start_month`, `year`, `sowing_date` | OVERRIDABLE (`sowing_date` only) |
@@ -99,6 +100,7 @@ These extractors are driven by image IDs or geometry only, so date overrides are
 
 - **FLMExtractor** — `image_id`
 - **ZoningExtractor** — `image_id`, `num_zones`
+- **HotspotExtractor** — `image_id` (one or a list; not used for `map_type="elevation"`)
 - **DifferenceExtractor** — `image_id_1`, `image_id_2`
 - **ChangeIndexExtractor** — `image_id_1`, `image_id_2`
 

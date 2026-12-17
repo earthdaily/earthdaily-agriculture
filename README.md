@@ -42,6 +42,8 @@
 
 </div>
 
+> **Using an AI coding assistant?** Give it the prompt under [Start a project with an AI assistant](#start-a-project-with-an-ai-assistant): it scaffolds a complete project by following [`AGENTS.md`](./AGENTS.md).
+
 
 <!-- TABLE OF CONTENTS -->
 <details open>
@@ -54,6 +56,7 @@
     <li>
       <a href="#getting-started">Getting Started</a>
       <ul>
+        <li><a href="#start-a-project-with-an-ai-assistant">Start a project with an AI assistant</a></li>
         <li><a href="#prerequisites">Prerequisites</a></li>
         <li><a href="#installation">Installation</a></li>
         <li><a href="#run-the-package-from-source">Run the package from source</a></li>
@@ -95,11 +98,29 @@ The `earthdaily-agriculture` Python package provides a ready-to-use library that
 * **Cloud-friendly output.** Route results, partials, and logs to S3 or Azure Storage (or any S3-compatible store) via `EDAGRO_OUTPUT_PREFIX` or constructor kwargs.
 * **Entity & user management.** `EntityManager` and `UserManager` cover the EarthDaily Agriculture MDM API (Farm / Field / Seasonfield, growers, agronomists, account linking).
 
-See the [documentation](https://docs.earthdaily.com/agro/?utm_source=github&utm_medium=repo&utm_campaign=earthdaily-agriculture&utm_content=readme) and the notebooks under [`notebooks/`](https://github.com/earthdaily/earthdaily-agriculture/tree/main/notebooks) for working examples.
+See the [documentation](https://docs.earthdaily.com/agro/?utm_source=github&utm_medium=repo&utm_campaign=earthdaily-agriculture&utm_content=readme) and the notebooks in the [Examples-and-showcases](https://github.com/earthdaily/Examples-and-showcases/tree/main/agriculture) repository for working examples.
 
 <p align="right">(<a href="#top">back to top</a>)</p>
 
 ## Getting started
+
+### Start a project with an AI assistant
+
+Open an AI coding assistant that can run commands (Claude Code, Codex, Cursor, GitHub Copilot in
+agent mode, ...) in the folder where you keep your projects, and paste:
+
+```text
+Create a new EarthDaily Agriculture project in a folder named my-project.
+Follow https://github.com/earthdaily/earthdaily-agriculture/blob/main/AGENTS.md
+```
+
+The assistant asks for a one-line description and the environment, then scaffolds the project
+with [`init_project.py`](./init_project.py): a starter notebook, a workflow file, deployment
+files, the documentation, and the project's own `AGENTS.md`, `CLAUDE.md` and extractor skill,
+so the next prompts already know the package. You fill in your credentials in `.env` yourself:
+the assistant is told never to ask for them.
+
+Prefer to do it by hand? [`AGENTS.md`](./AGENTS.md) lists the same commands.
 
 ### Prerequisites
 
@@ -166,7 +187,7 @@ pip install -e ".[jupyter]"
 python -m ipykernel install --user --name edagro
 ```
 
-5. Open one of the example notebooks under `notebooks/` and run it.
+5. Open one of the showcase notebooks under [`docs/`](./docs/) and run it, or a per-extractor notebook from the [Examples-and-showcases](https://github.com/earthdaily/Examples-and-showcases/tree/main/agriculture) repository.
 
 <p align="right">(<a href="#top">back to top</a>)</p>
 
@@ -227,7 +248,7 @@ from loguru import logger
 logger.enable("earthdaily.agriculture")
 ```
 
-See the Jupyter notebooks under [`notebooks/`](https://github.com/earthdaily/earthdaily-agriculture/tree/main/notebooks) for end-to-end working examples per extractor.
+See the Jupyter notebooks in the [Examples-and-showcases](https://github.com/earthdaily/Examples-and-showcases/tree/main/agriculture) repository for end-to-end working examples per extractor.
 
 <p align="right">(<a href="#top">back to top</a>)</p>
 

@@ -285,14 +285,16 @@ class TestApiKeyHelpers:
 
 
 class TestConstruction:
-    def test_missing_key_fails_at_construction(self, tmp_path, monkeypatch):
+    def test_no_credentials_fails_at_construction(self, tmp_path, monkeypatch):
         for name in ("PROD_WEATHERFLOW_API_KEY", "WEATHERFLOW_API_KEY"):
             monkeypatch.delenv(name, raising=False)
-        with pytest.raises(ValueError, match="No WeatherFlow API key"):
+        with pytest.raises(ValueError, match="No WeatherFlow credentials"):
             WeatherFlowExtractor("t", time.time() + 3600, {"env": "prod", "project_root": str(tmp_path)})
 
     def test_prod_url(self, extractor):
+        """An explicit api_key= keeps the direct host."""
         assert extractor.weatherflow_url == "https://weatherflow.aws.geosys.com/prod"
+        assert extractor.auth_route == wf.WEATHERFLOW_DIRECT
 
     def test_no_geosys_token_refresh(self, extractor):
         """The copied @requires_token decorators must not reach the Geosys identity service."""
@@ -300,6 +302,134 @@ class TestConstruction:
         with patch("earthdaily.agriculture.core.identity.EDAuthenticator.get_new_token") as refresh:
             extractor.ensure_token_valid()
         refresh.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# Auth routes: EDS token on the gateway (default), API key on the direct host (fallback)
+# ---------------------------------------------------------------------------
+
+EDS_EXCHANGE = "earthdaily.agriculture.core.identity_eds.EDSAuthenticator.get_new_token"
+GATEWAY_PROD = "https://api.earthdaily.com/weatherflow"
+GATEWAY_PREPROD = "https://bleeding-api.test-internal.earthdaily.com/weatherflow"
+DIRECT_PROD = "https://weatherflow.aws.geosys.com/prod"
+
+
+class TestAuthRoutes:
+    @pytest.fixture(autouse=True)
+    def _clean_env(self, monkeypatch):
+        for name in ("PROD_WEATHERFLOW_API_KEY", "PREPROD_WEATHERFLOW_API_KEY", "WEATHERFLOW_API_KEY"):
+            monkeypatch.delenv(name, raising=False)
+
+    def _build(self, tmp_path, env="prod", exchange=("eds-access", None), **kwargs):
+        exp = time.time() + 3600
+        side = exchange if isinstance(exchange, Exception) else None
+        ret = None if side else (exchange[0], exp)
+        with patch(EDS_EXCHANGE, return_value=ret, side_effect=side) as ex:
+            ext = WeatherFlowExtractor("geosys-token", exp, {"env": env, "project_root": str(tmp_path)}, **kwargs)
+        ext._served = {m: set(c) for m, c in SERVED.items()}
+        ext._column_units = {k: dict(v) for k, v in MODEL_UNITS.items()}
+        ext.setup_weatherflow_parameters()
+        return ext, ex
+
+    def test_eds_token_uses_the_gateway(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("PROD_EDS_API_TOKEN", "long-lived")
+        ext, ex = self._build(tmp_path)
+        ex.assert_called_once()  # exchanged at construction, not per entity
+        assert ext.auth_route == wf.WEATHERFLOW_GATEWAY and ext.weatherflow_url == GATEWAY_PROD
+        with patch(GET, return_value=_resp(200, DAILY_ROWS)) as get:
+            assert ext.get_weatherflow_data(_entity()) == DAILY_ROWS
+        assert get.call_args.args[0] == f"{GATEWAY_PROD}/models/era5/historical"
+        headers = get.call_args.kwargs["headers"]
+        assert headers["Authorization"] == "Bearer eds-access"
+        assert "X-API-Key" not in headers
+
+    def test_preprod_gateway_needs_no_geosys_link(self, tmp_path, monkeypatch):
+        """Preprod's EDS token is not linked to a Geosys user; WeatherFlow does not care."""
+        monkeypatch.setenv("PREPROD_EDS_API_TOKEN", "long-lived")
+        ext, _ = self._build(tmp_path, env="preprod")
+        assert ext.auth_route == wf.WEATHERFLOW_GATEWAY and ext.weatherflow_url == GATEWAY_PREPROD
+
+    def test_eds_token_wins_over_an_environment_key(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("PROD_EDS_API_TOKEN", "long-lived")
+        monkeypatch.setenv("PROD_WEATHERFLOW_API_KEY", "env-key")
+        ext, _ = self._build(tmp_path)
+        assert ext.auth_route == wf.WEATHERFLOW_GATEWAY
+
+    def test_explicit_api_key_keeps_the_direct_host(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("PROD_EDS_API_TOKEN", "long-lived")
+        ext, ex = self._build(tmp_path, api_key="arg-key")
+        ex.assert_not_called()
+        assert ext.auth_route == wf.WEATHERFLOW_DIRECT and ext.weatherflow_url == DIRECT_PROD
+
+    def test_no_eds_token_uses_the_environment_key(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("PROD_WEATHERFLOW_API_KEY", "env-key")
+        ext, ex = self._build(tmp_path)
+        ex.assert_not_called()
+        assert ext.auth_route == wf.WEATHERFLOW_DIRECT and ext.api_key == "env-key"
+
+    def test_failed_exchange_falls_back_to_the_key(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("PROD_EDS_API_TOKEN", "long-lived")
+        monkeypatch.setenv("PROD_WEATHERFLOW_API_KEY", "env-key")
+        ext, _ = self._build(tmp_path, exchange=RuntimeError("401 from the exchange"))
+        assert ext.auth_route == wf.WEATHERFLOW_DIRECT
+
+    def test_failed_exchange_without_key_raises(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("PROD_EDS_API_TOKEN", "long-lived")
+        with pytest.raises(RuntimeError, match="401 from the exchange"):
+            self._build(tmp_path, exchange=RuntimeError("401 from the exchange"))
+
+    def test_gateway_refusal_switches_to_the_key_once(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("PROD_EDS_API_TOKEN", "long-lived")
+        monkeypatch.setenv("PROD_WEATHERFLOW_API_KEY", "env-key")
+        ext, _ = self._build(tmp_path)
+        with patch(GET, side_effect=[_resp(403, {"message": "Forbidden"}), _resp(200, DAILY_ROWS)]) as get:
+            assert ext.get_weatherflow_data(_entity()) == DAILY_ROWS
+        first, second = get.call_args_list
+        assert first.args[0].startswith(GATEWAY_PROD) and "Authorization" in first.kwargs["headers"]
+        assert second.args[0].startswith(DIRECT_PROD) and second.kwargs["headers"]["X-API-Key"] == "env-key"
+        assert ext.auth_route == wf.WEATHERFLOW_DIRECT
+        with patch(GET, return_value=_resp(200, DAILY_ROWS)) as get:  # the rest of the run stays on the key
+            ext.get_weatherflow_data(_entity())
+        assert get.call_count == 1 and get.call_args.args[0].startswith(DIRECT_PROD)
+
+    def test_gateway_refusal_without_key_is_raised(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("PROD_EDS_API_TOKEN", "long-lived")
+        ext, _ = self._build(tmp_path)
+        with patch(GET, return_value=_resp(401, {"message": "Unauthorized"})) as get:
+            with pytest.raises(requests.exceptions.HTTPError):
+                ext.get_weatherflow_data(_entity())
+        assert get.call_count == 1
+        assert ext.auth_route == wf.WEATHERFLOW_GATEWAY
+
+    def test_bad_request_on_gateway_does_not_switch(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("PROD_EDS_API_TOKEN", "long-lived")
+        monkeypatch.setenv("PROD_WEATHERFLOW_API_KEY", "env-key")
+        ext, _ = self._build(tmp_path)
+        with patch(GET, return_value=_resp(422, {"detail": "bad"})) as get:
+            with pytest.raises(requests.exceptions.HTTPError):
+                ext.get_weatherflow_data(_entity())
+        assert get.call_count == 1 and ext.auth_route == wf.WEATHERFLOW_GATEWAY
+
+    def test_expired_token_is_refreshed_before_the_call(self, tmp_path, monkeypatch):
+        monkeypatch.setenv("PROD_EDS_API_TOKEN", "long-lived")
+        ext, _ = self._build(tmp_path)
+        ext.token_expiration = time.time() - 10
+        with patch(EDS_EXCHANGE, return_value=("fresh", time.time() + 3600)) as ex:
+            with patch(GET, return_value=_resp(200, DAILY_ROWS)) as get:
+                ext.get_weatherflow_data(_entity())
+        ex.assert_called_once()
+        assert get.call_args.kwargs["headers"]["Authorization"] == "Bearer fresh"
+
+    def test_202_is_retried(self, tmp_path, monkeypatch):
+        """The gateway's 202 (no answer yet) is retried like a 503, not returned as data."""
+        from earthdaily.agriculture.core.api_utils import retry_with_backoff_no_retry_on_400
+
+        monkeypatch.setenv("PROD_EDS_API_TOKEN", "long-lived")
+        ext, _ = self._build(tmp_path)
+        accepted = _resp(202, {"status": "pending"}, retry_after="1")
+        with patch(GET, side_effect=[accepted, _resp(200, DAILY_ROWS)]), patch("time.sleep"):
+            rows = retry_with_backoff_no_retry_on_400(lambda: ext.get_weatherflow_data(_entity()), max_retries=3)
+        assert rows == DAILY_ROWS
 
 
 # ---------------------------------------------------------------------------

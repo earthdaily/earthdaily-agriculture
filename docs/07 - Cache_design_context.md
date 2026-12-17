@@ -98,6 +98,24 @@ To see the file an extractor is using:
 print(extractor._cache_path())     # absolute path to the parquet file
 ```
 
+### Input fingerprint (opt-in per class)
+
+By default a cached row is matched on the entity id alone. That is wrong when the
+result depends on the entity's own input, not only on the setup parameters: the
+same field id with a new geometry, or with another image, would be served the old
+answer.
+
+A class opts in with the `CACHE_INPUT_FIELDS` class attribute. Each cached row then
+also stores an `_input_hash` (MD5 of those input fields), and a hit needs the id
+**and** the hash to match. Only the entities whose input changed are fetched again.
+
+- The hash ignores how an input is written: a polygon starting from another vertex,
+  or an image id given as a string or a list, hashes the same.
+- A cache written before the class opted in has no `_input_hash`, so it is a miss
+  and is fetched again once.
+- `HotspotExtractor` sets `CACHE_INPUT_FIELDS = ("geometry", "image_id")`. No other
+  extractor sets it yet.
+
 ---
 
 ## Spatial grouping — a second, cell-keyed cache
@@ -238,6 +256,7 @@ Each extractor declares its key columns in `setup_*_parameters()`. The defaults 
 | `RegionalExtractor`    | `[id_col, "date"]`                        |
 | `cropidExtractor`      | `[id_col, "year"]`                        |
 | `GreennessExtractor` / `EmergenceExtractor` / `HarvestExtractor` | `[id_col]` (one row per entity per season) |
+| `HotspotExtractor`     | `[id_col, "image_id", "segment_id", "position", "hotspot_geometry"]` for `output_format="api"` with `output_layout="long"`, else `[id_col]`; also matches on the input fingerprint (geometry + image ids) |
 
 `id_col` is the column you mapped to the canonical `id` field via `column_mapping`.
 
@@ -258,11 +277,12 @@ The atomic rename protects against crash mid-write, not against two processes wr
 The cache file is plain parquet — `pd.read_parquet(extractor._cache_path())` gives you the full table including the `_cached_at` timestamp.
 
 **"Some entities are still calling the API even though they should be cached."**
-Three usual causes:
+Four usual causes:
 
 1. TTL eviction — the rows existed but their `_cached_at` is older than `cache_ttl_days`.
 2. Key mismatch — `cache_key_columns` includes a column that's slightly different between runs (e.g. one run has `image_id="X.tif"`, another has `image_id="X"`).
 3. Different params signature — the setup dict for this run hashes to a different file than the previous one.
+4. Input fingerprint — for a class with `CACHE_INPUT_FIELDS` (e.g. `HotspotExtractor`), the entity's geometry or image changed, or the cache predates the fingerprint.
 
 ---
 

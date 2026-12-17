@@ -118,6 +118,18 @@ extractor actually uses at runtime.
 
 ---
 
+### HotspotExtractor
+
+**Module:** `earthdaily.agriculture.processors.processor_hotspot_functions`
+
+| Internal key | Default column | Purpose |
+|---|---|---|
+| `id` | `id` | Entity identifier |
+| `geometry` | `geometry` | WKT polygon of the field |
+| `image_id` | `image_id` | Image id(s) from `CoverageExtractor`: one id, a list, or a comma-separated string. Not used by `map_type="elevation"` |
+
+---
+
 ## Regional
 
 ### RegionalExtractor
@@ -316,6 +328,7 @@ only visible in the values.
 | WeatherExtractor | x | x | | x | x | | | | |
 | cropidExtractor | x | x | x | | | | | | |
 | ZoningExtractor | x | x | | | | | | | |
+| HotspotExtractor | x | x | | | | | | | |
 | RegionalExtractor | x | | | x | x | | | x | |
 | DiseaseExtractor | x | x | | x | x | | | | |
 | EmergenceExtractor | x | x | x | | | | o | | |

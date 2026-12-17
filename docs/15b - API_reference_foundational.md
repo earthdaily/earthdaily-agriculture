@@ -67,3 +67,9 @@ Coverage, field-level maps, vegetation time series, weather, CropID, field borde
       show_source: false
       merge_init_into_class: true
       filters: ["!^_", "!^get_new_token$"]
+
+::: earthdaily.agriculture.processors.processor_hotspot_functions.HotspotExtractor
+    options:
+      show_source: false
+      merge_init_into_class: true
+      filters: ["!^_", "!^get_new_token$"]

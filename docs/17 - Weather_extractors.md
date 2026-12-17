@@ -20,7 +20,7 @@ and return one row per day (or per hour) with your input columns kept.
 | | `WeatherExtractor` | `WeatherFlowExtractor` |
 |---|---|---|
 | API | Weather v1 | WeatherFlow |
-| Auth | EarthDaily Agriculture token | WeatherFlow API key (`X-API-Key`) |
+| Auth | EarthDaily Agriculture token | EarthDaily API token (`EDS_API_TOKEN`); WeatherFlow API key as a fallback |
 | History | daily | daily and hourly |
 | Forecast | daily and hourly | daily and hourly |
 | Models | one provider | `era5`, `seamless`, `ifs`, `icon_eu` |
@@ -46,17 +46,25 @@ Both share the same flow, so switching is mostly renaming:
 
 ### Authentication
 
-WeatherFlow uses its own API key, not the EarthDaily Agriculture credentials. The first match
-wins:
+WeatherFlow signs in with your **EarthDaily API token**, the same `PROD_EDS_API_TOKEN` /
+`PREPROD_EDS_API_TOKEN` (or `EDS_API_TOKEN`) the other extractors use, and calls the API
+through the EarthDaily API gateway. Nothing else to set up if that token is in your `.env`.
 
-1. `WeatherFlowExtractor(..., api_key="...")`
-2. `config["weatherflow_api_key"]`
-3. `PROD_WEATHERFLOW_API_KEY` / `PREPROD_WEATHERFLOW_API_KEY` (keys are environment-specific)
-4. `WEATHERFLOW_API_KEY`
+A **WeatherFlow API key** is the fallback. The extractor uses it on the direct WeatherFlow host:
 
-Put the key in your `.env` file. A missing key fails when the extractor is built, not halfway
-through a bulk run. The extractor needs no EarthDaily Agriculture token, so the first two
-arguments can be `None`:
+- when no EarthDaily API token is set;
+- when the gateway refuses the token (HTTP 401 or 403): the extractor logs a warning and uses
+  the key for the rest of the run;
+- always, when you pass `api_key=` yourself.
+
+The key is read from, first match wins: `WeatherFlowExtractor(..., api_key="...")`,
+`config["weatherflow_api_key"]`, `PROD_WEATHERFLOW_API_KEY` / `PREPROD_WEATHERFLOW_API_KEY`
+(keys are environment-specific), then `WEATHERFLOW_API_KEY`.
+
+The Geosys login (`PROD_API_USERNAME` / `PROD_API_PASSWORD`) is not accepted by WeatherFlow, and
+`EDAGRO_AUTH_PROVIDER=geosys` does not change this extractor. With neither a token nor a key,
+the extractor fails when it is built, not halfway through a bulk run. The token is exchanged
+when the extractor is built, so the first two arguments can be `None`:
 
 ```python
 from earthdaily.agriculture.core.functions_enhanced import setup_environment
