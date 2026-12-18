@@ -1,6 +1,6 @@
 # earthdaily-agriculture
 
-> Python client (version 2.9.0-rc1) for bulk analytics extraction from the EarthDaily Agriculture APIs: vegetation indices, weather, crop identification, emergence, harvest, scores, sustainability and regional indicators. To start a new project with an AI assistant, follow AGENTS.md: it scaffolds a complete client project with a starter notebook, a workflow file and its own AI guide.
+> Python client (version 2.9.0) for bulk analytics extraction from the EarthDaily Agriculture APIs: vegetation indices, weather, crop identification, emergence, harvest, scores, sustainability and regional indicators. To start a new project with an AI assistant, follow AGENTS.md: it scaffolds a complete client project with a starter notebook, a workflow file and its own AI guide.
 
 ## Start here
 

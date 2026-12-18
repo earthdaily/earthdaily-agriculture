@@ -1,7 +1,7 @@
 # AGENTS.md: earthdaily-agriculture
 
 Instructions for AI coding assistants (Claude Code, Codex, Cursor, Copilot, Gemini, ...).
-`earthdaily-agriculture` 2.9.0-rc1 is the Python client for bulk analytics extraction from the
+`earthdaily-agriculture` 2.9.0 is the Python client for bulk analytics extraction from the
 EarthDaily Agriculture APIs: vegetation indices, weather, crop identification, emergence,
 harvest, scores, sustainability and regional indicators.
 
@@ -24,7 +24,7 @@ from this file.
 - **Environment**: `prod` (default) or `preprod`.
 
 Requirements: Python 3.10 or newer (3.12 recommended) and `git`. Without `git`, download and
-unzip `https://github.com/earthdaily/earthdaily-agriculture/archive/refs/tags/v2.9.0-rc1.zip`
+unzip `https://github.com/earthdaily/earthdaily-agriculture/archive/refs/tags/v2.9.0.zip`
 in place of the clone.
 
 ### 2. Run the bootstrap
@@ -34,11 +34,11 @@ directory works; it can be deleted afterwards). On Windows the venv Python is
 `.venv\Scripts\python`; elsewhere it is `.venv/bin/python`.
 
 ```bash
-git clone --depth 1 --branch v2.9.0-rc1 https://github.com/earthdaily/earthdaily-agriculture.git <src>
+git clone --depth 1 --branch v2.9.0 https://github.com/earthdaily/earthdaily-agriculture.git <src>
 mkdir <project> && cd <project>
 python -m venv .venv
 .venv/bin/python -m pip install --upgrade pip
-.venv/bin/python -m pip install "earthdaily-agriculture==2.9.0-rc1" cookiecutter
+.venv/bin/python -m pip install "earthdaily-agriculture==2.9.0" cookiecutter
 .venv/bin/python <src>/init_project.py --template <src> --target . --non-interactive \
     --environment prod --project-description "<one-line description>"
 .venv/bin/python -m pip install -r requirements.txt
@@ -87,7 +87,7 @@ with `.venv/bin/python -m ipykernel install --user --name <project>`), or to
 ## Add the package to an existing project
 
 ```bash
-pip install "earthdaily-agriculture==2.9.0-rc1"
+pip install "earthdaily-agriculture==2.9.0"
 ```
 
 Start with `docs/01 - Quick_Start_Guide.md`; `docs/12 - AI enablement.md` explains how to
